@@ -56,7 +56,7 @@ UDP fits because, like the simulated network, it promises nothing: on a real net
 duplicated or reordered, and my layers handle that. On localhost that's not supposed to happen, so the live
 version adds the faults from `cluster_config.json` before sending.
 
-The simulated network and scheduler are inspired from the course's
+The simulated network and scheduler are inspired by the course's
 [dslabs](https://github.com/cscheffler/dslabs) simulator.
 
 ## Setup
