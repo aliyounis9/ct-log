@@ -5,6 +5,7 @@ import asyncio
 import cmd
 import json
 import random
+import shutil
 import signal
 import socket
 import subprocess
@@ -16,12 +17,14 @@ from ctlog.faults import NetworkConditions
 from ctlog.live.asyncio_scheduler import AsyncioScheduler
 from ctlog.live.udp_endpoint import Address, UdpEndpoint, UdpReceiver
 from ctlog.node import Node
+from ctlog.storage import FileStorage
 
 HOST = "127.0.0.1"
 CONTROL_PORT_OFFSET = 1000  # control port = protocol port + 1000
 ROOT = Path(__file__).resolve().parents[2]
 CLUSTER_FILE = ROOT / "cluster_config.json"
 LOG_DIR = ROOT / "logs"
+DATA_DIR = ROOT / "data"
 COLUMN_WIDTH = 26
 
 
@@ -79,6 +82,7 @@ async def run_node(node_id: str) -> None:
         node_id,
         list(ports),
         scheduler,
+        FileStorage(DATA_DIR / f"{node_id}.jsonl"),
         seed=random.randrange(2**32),
         on_new_entry=print_entry,
     )
@@ -311,6 +315,7 @@ class Shell(cmd.Cmd):
 
 def start() -> None:
     ports, _ = load_cluster()
+    shutil.rmtree(DATA_DIR, ignore_errors=True)  # every start is a fresh cluster
     LOG_DIR.mkdir(exist_ok=True)
     processes = {}
     for node in ports:

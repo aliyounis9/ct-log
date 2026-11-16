@@ -129,3 +129,21 @@ def test_stats_add_up():
     stats = network.get_stats()
     assert stats["delivered"] == stats["sent"] - stats["dropped"] + stats["duplicated"]
     assert stats["delivered"] == a.on_message.call_count + b.on_message.call_count
+
+
+def test_reconnect_sends_messages_to_the_new_node():
+    scheduler, network, a, b = make_network()
+    a.endpoint.send("b", {"x": 1})  # still on its way when b restarts
+
+    restarted_b = Mock(node_id="b")
+    network.reconnect(restarted_b)
+    scheduler.run_until(1000)
+
+    assert received(restarted_b) == [{"x": 1, "from": "a"}]
+    b.on_message.assert_not_called()
+
+
+def test_reconnect_needs_a_node_that_was_connected():
+    scheduler, network, a, b = make_network()
+    with pytest.raises(ValueError):
+        network.reconnect(Mock(node_id="c"))

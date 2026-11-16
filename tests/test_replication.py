@@ -5,6 +5,7 @@ import pytest
 from ctlog.faults import NetworkConditions
 from ctlog.sim.network import Network
 from ctlog.sim.scheduler import SimScheduler
+from ctlog.storage import FileStorage
 from ctlog.node import Node
 
 IDS = ["a", "b", "c"]
@@ -27,7 +28,7 @@ NETWORKS = [
 ]
 
 
-def make_cluster(seed=0, start_timers=True, num_nodes=3, **conditions):
+def make_cluster(folder, seed=0, start_timers=True, num_nodes=3, **conditions):
     ids = list(string.ascii_lowercase[:num_nodes])
     seeds = random.Random(seed)
     scheduler = SimScheduler()
@@ -37,7 +38,13 @@ def make_cluster(seed=0, start_timers=True, num_nodes=3, **conditions):
         conditions=NetworkConditions(**conditions),
     )
     nodes = [
-        Node(node_id, ids, scheduler, seed=seeds.randrange(SEED_RANGE))
+        Node(
+            node_id,
+            ids,
+            scheduler,
+            FileStorage(folder / f"{node_id}.jsonl"),
+            seed=seeds.randrange(SEED_RANGE),
+        )
         for node_id in ids
     ]
     for node in nodes:
@@ -45,6 +52,13 @@ def make_cluster(seed=0, start_timers=True, num_nodes=3, **conditions):
         if start_timers:
             node.start_timers()
     return scheduler, network, nodes
+
+
+def restart_node(folder, scheduler, network, node_id, ids=IDS):
+    node = Node(node_id, ids, scheduler, FileStorage(folder / f"{node_id}.jsonl"))
+    network.reconnect(node)
+    node.start_timers()
+    return node
 
 
 def submit_from_everyone(nodes, count):
@@ -71,8 +85,8 @@ def domains_from(node, issuer):
 
 
 @pytest.mark.parametrize("seed, conditions", NETWORKS)
-def test_entry_reaches_every_node(seed, conditions):
-    scheduler, network, nodes = make_cluster(seed, **conditions)
+def test_entry_reaches_every_node(tmp_path, seed, conditions):
+    scheduler, network, nodes = make_cluster(tmp_path, seed, **conditions)
     entry = {"domain": "minerva.edu", "issuer": "a"}
     nodes[0].submit(entry)
     assert nodes[0].entries() == []  # waits until the other nodes have moved past it
@@ -83,8 +97,8 @@ def test_entry_reaches_every_node(seed, conditions):
 
 
 @pytest.mark.parametrize("seed, conditions", NETWORKS)
-def test_logs_end_up_identical(seed, conditions):
-    scheduler, network, nodes = make_cluster(seed, **conditions)
+def test_logs_end_up_identical(tmp_path, seed, conditions):
+    scheduler, network, nodes = make_cluster(tmp_path, seed, **conditions)
     submit_from_everyone(nodes, 50)
     scheduler.run_until(50_000)
 
@@ -95,8 +109,8 @@ def test_logs_end_up_identical(seed, conditions):
     assert a == b == c
 
 
-def test_no_repair_without_timers():
-    scheduler, network, nodes = make_cluster(start_timers=False, **MIXED)
+def test_no_repair_without_timers(tmp_path):
+    scheduler, network, nodes = make_cluster(tmp_path, start_timers=False, **MIXED)
     submit_from_everyone(nodes, 10)
     scheduler.run_until(5000)
 
@@ -104,8 +118,8 @@ def test_no_repair_without_timers():
 
 
 @pytest.mark.parametrize("seed, conditions", NETWORKS)
-def test_one_crash_stalls_everyone(seed, conditions):
-    scheduler, network, nodes = make_cluster(seed, **conditions)
+def test_one_crash_stalls_everyone(tmp_path, seed, conditions):
+    scheduler, network, nodes = make_cluster(tmp_path, seed, **conditions)
     a, b, c = nodes
     submit_from_everyone(nodes, 5)
     scheduler.run_until(50_000)
@@ -125,10 +139,34 @@ def test_one_crash_stalls_everyone(seed, conditions):
     assert b.entries() == before_crash
 
 
+@pytest.mark.parametrize("seed, conditions", NETWORKS)
+def test_restarted_node_catches_up(tmp_path, seed, conditions):
+    scheduler, network, nodes = make_cluster(tmp_path, seed, **conditions)
+    a, b, c = nodes
+    submit_from_everyone(nodes, 5)
+    scheduler.run_until(50_000)
+    assert all(len(node.entries()) == 15 for node in nodes)
+
+    c.crash()
+    scheduler.run_until(55_000)  
+    for k in range(5):
+        a.submit({"domain": f"late{k}.com", "issuer": "a"})
+        b.submit({"domain": f"late{k}.com", "issuer": "b"})
+    scheduler.run_until(60_000)
+    assert len(a.entries()) == 15  # stuck while c is down
+
+    c = restart_node(tmp_path, scheduler, network, "c")
+    c.submit({"domain": "after-restart.com", "issuer": "c"})  # must not reuse an old seq
+    scheduler.run_until(120_000)
+
+    assert len(a.entries()) == 26
+    assert a.entries() == b.entries() == c.entries()
+
+
 @pytest.mark.parametrize("interval_ms", [1, 300], ids=["fast", "spaced"])
 @pytest.mark.parametrize("seed, conditions", NETWORKS)
-def test_logs_end_up_identical_over_time(seed, conditions, interval_ms):
-    scheduler, network, nodes = make_cluster(seed, **conditions)
+def test_logs_end_up_identical_over_time(tmp_path, seed, conditions, interval_ms):
+    scheduler, network, nodes = make_cluster(tmp_path, seed, **conditions)
     submitted = submit_over_time(scheduler, nodes, 30, interval_ms, seed)
     scheduler.run_until(30 * interval_ms + 50_000)
 
@@ -141,8 +179,8 @@ def test_logs_end_up_identical_over_time(seed, conditions, interval_ms):
         ]
 
 
-def test_ten_nodes_end_up_identical():
-    scheduler, network, nodes = make_cluster(num_nodes=10, **MIXED)
+def test_ten_nodes_end_up_identical(tmp_path):
+    scheduler, network, nodes = make_cluster(tmp_path, num_nodes=10, **MIXED)
     submit_over_time(scheduler, nodes, 30, 1, seed=0)
     scheduler.run_until(50_000)
 

@@ -4,6 +4,7 @@ from typing import Callable
 
 from ctlog.fifo_broadcast import FIFOBroadcast
 from ctlog.log import Log, encode_entry
+from ctlog.storage import FileStorage
 from ctlog.interfaces import Endpoint, Scheduler
 from ctlog.total_order_broadcast import TotalOrderBroadcast
 
@@ -23,6 +24,7 @@ class Node:
         node_id: str,
         peers: list[str],
         scheduler: Scheduler,
+        storage: FileStorage,
         seed: int = 0,
         tick_interval_ms: int = 100,
         on_new_entry: Callable[[dict], None] | None = None,
@@ -31,6 +33,7 @@ class Node:
         self._endpoint: Endpoint | None = None
         self._log = Log()
         self._scheduler = scheduler
+        self._storage = storage
         self._tick_interval_ms = tick_interval_ms
         self._random_generator = random.Random(seed)
         self._state = NodeState.RUNNING
@@ -40,6 +43,7 @@ class Node:
             peers,
             send_down=self._fifo_to_network,
             deliver_up=self._fifo_to_tob,
+            save=self._fifo_to_storage,
         )
         self._tob = TotalOrderBroadcast(
             node_id,
@@ -47,6 +51,8 @@ class Node:
             send_down=self._tob_to_fifo,
             deliver_up=self._tob_to_node,
         )
+        # a restarted node gets its state back from what it saved before the crash
+        self._fifo.replay(self._storage.load())
 
     def set_endpoint(self, endpoint: Endpoint) -> None:
         self._endpoint = endpoint
@@ -90,6 +96,9 @@ class Node:
         if self._endpoint is None:
             raise RuntimeError(f"Node {self.node_id} isn't connected to a network.")
         self._endpoint.send(to, msg)
+
+    def _fifo_to_storage(self, msg: dict) -> None:
+        self._storage.append(msg)
 
     def _tob_to_fifo(self, body: dict) -> None:
         self._fifo.broadcast(body)

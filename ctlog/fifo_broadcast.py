@@ -11,14 +11,17 @@ class FIFOBroadcast:
         peers: list[str],
         send_down: Callable[[str, dict], None],
         deliver_up: Callable[[str, dict], None],
+        save: Callable[[dict], None],
     ) -> None:
         """send_down(to, msg) puts a message on the network.
         deliver_up(origin, body) is called for each message that is ready,
-        in the order its origin sent it."""
+        in the order its origin sent it.
+        save(msg) is called for each new message before anything is done with it."""
         self._node_id = node_id
         self._peers = tuple(peer for peer in peers if peer != node_id)
         self._send_down = send_down
         self._deliver_up = deliver_up
+        self._save = save
         self._next_sequence = 1
         members = (node_id, *self._peers)
         self._history: dict[str, dict[int, dict]] = {member: {} for member in members}
@@ -67,6 +70,7 @@ class FIFOBroadcast:
         if msg_seq in self._history[msg_origin]:
             self._duplicates_ignored += 1
             return
+        self._save(msg)  # write first, act second
         self._history[msg_origin][msg_seq] = msg
 
         self._relay(msg)
@@ -79,6 +83,17 @@ class FIFOBroadcast:
             ]
             self._next_expected[msg_origin] += 1
             self._deliver_up(msg_origin, ready_to_deliver_message["body"])
+
+    def replay(self, messages: list[dict]) -> None:
+        """Rebuild this layer from saved messages after a restart.
+        Nothing is saved again and nothing is sent."""
+        for msg in messages:
+            self._history[msg["origin"]][msg["seq"]] = msg
+        own_seqs = self._history[self._node_id]
+        if own_seqs:
+            self._next_sequence = max(own_seqs) + 1  
+        for origin in self._history:
+            self._release_in_order(origin)
 
     def snapshot(self) -> dict:
         parked = {}

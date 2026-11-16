@@ -60,8 +60,16 @@ class Network:
         its handler to receive messages."""
         if node.node_id in self._handlers:
             raise ValueError(f"Node {node.node_id} already exists on the network.")
-        endpoint = self._make_endpoint(node.node_id)
-        node.set_endpoint(endpoint)
+        self._attach(node)
+
+    def reconnect(self, node: "Node") -> None:
+        """Point an existing node ID at a new node object (a restarted node)."""
+        if node.node_id not in self._handlers:
+            raise ValueError(f"Node {node.node_id} was never connected.")
+        self._attach(node)
+
+    def _attach(self, node: "Node") -> None:
+        node.set_endpoint(self._make_endpoint(node.node_id))
         self._handlers[node.node_id] = node.on_message
 
     def _send(self, frm: str, to: str, msg: dict) -> None:
