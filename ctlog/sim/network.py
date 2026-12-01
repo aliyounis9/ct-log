@@ -2,7 +2,7 @@ import json
 import random
 from typing import Callable
 
-from ctlog.faults import NetworkConditions, fault_delays
+from ctlog.faults import NetworkConditions, Partitions, fault_delays
 from ctlog.interfaces import Scheduler
 
 
@@ -44,10 +44,22 @@ class Network:
             "duplicated": 0,
         }
         self._handlers: dict[str, Callable[[dict], None]] = {}
+        self._partitions = Partitions()
 
     def set_conditions(self, conditions: NetworkConditions) -> None:
         """Replace the fault conditions for messages from now on."""
         self._conditions = conditions
+
+    def partition(self, nodes: list[str]) -> None:
+        """Split the listed nodes off into a new partition."""
+        self._partitions.split_off(nodes)
+
+    def heal(self) -> None:
+        """Put every node back in one partition."""
+        self._partitions.heal()
+
+    def get_partitions(self) -> list[list[str]]:
+        return self._partitions.groups()
 
     def get_stats(self) -> dict[str, int]:
         return self._stats.copy()
@@ -60,6 +72,7 @@ class Network:
         its handler to receive messages."""
         if node.node_id in self._handlers:
             raise ValueError(f"Node {node.node_id} already exists on the network.")
+        self._partitions.add(node.node_id)
         self._attach(node)
 
     def reconnect(self, node: "Node") -> None:
@@ -84,6 +97,9 @@ class Network:
         msg_to_send = json.dumps(msg_with_sender)
 
         self._stats["sent"] += 1
+        if not self._partitions.can_reach(frm, to):
+            self._stats["dropped"] += 1
+            return
 
         latencies = fault_delays(self._conditions, self._random_generator)
         if not latencies:

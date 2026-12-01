@@ -147,3 +147,25 @@ def test_reconnect_needs_a_node_that_was_connected():
     scheduler, network, a, b = make_network()
     with pytest.raises(ValueError):
         network.reconnect(Mock(node_id="c"))
+
+
+def test_partition_blocks_messages_until_healed():
+    scheduler, network, a, b = make_network()
+    network.partition(["b"])
+    assert network.get_partitions() == [["a"], ["b"]]
+
+    a.endpoint.send("b", {"x": 1})
+    b.endpoint.send("a", {"x": 2})
+    scheduler.run_until(1000)
+    assert received(a) == [] and received(b) == []
+
+    network.heal()
+    a.endpoint.send("b", {"x": 3})
+    scheduler.run_until(2000)
+    assert received(b) == [{"x": 3, "from": "a"}]
+
+
+def test_partition_needs_known_nodes():
+    scheduler, network, a, b = make_network()
+    with pytest.raises(ValueError):
+        network.partition(["z"])

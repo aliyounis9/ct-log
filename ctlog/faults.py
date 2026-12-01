@@ -38,3 +38,49 @@ def fault_delays(conditions: NetworkConditions, rng: random.Random) -> list[int]
     if rng.random() < conditions.duplicate_probability:
         delays.append(delays[0] + rng.randint(1, 100))
     return delays
+
+
+class Partitions:
+    """How the nodes are split up. Nodes can only reach nodes in the same partition.
+    Every node starts in the main partition, and heal() brings them all back to it."""
+
+    def __init__(self) -> None:
+        self._groups: list[list[str]] = [
+            []
+        ]  # self._groups[0] is the main partition by default
+
+    def add(self, node: str) -> None:
+        """A new node joins the main partition."""
+        if self._find(node) is not None:
+            raise ValueError(f"Node {node} is already in a partition.")
+        self._groups[0].append(node)
+
+    def split_off(self, nodes: list[str]) -> None:
+        """The listed nodes leave their partitions and form a new one together."""
+        for node in nodes:
+            if self._find(node) is None:
+                raise ValueError(f"Node {node} doesn't exist.")
+        for group in self._groups:
+            for node in nodes:
+                if node in group:
+                    group.remove(node)
+        self._groups.append(list(nodes))
+
+    def heal(self) -> None:
+        everyone = []
+        for group in self._groups:
+            everyone.extend(group)
+        self._groups = [sorted(everyone)]
+
+    def can_reach(self, frm: str, to: str) -> bool:
+        return self._find(frm) == self._find(to)
+
+    def groups(self) -> list[list[str]]:
+        # partitions everyone left are kept internally, but not shown
+        return [list(group) for group in self._groups if group]
+
+    def _find(self, node: str) -> int | None:
+        for i, group in enumerate(self._groups):
+            if node in group:
+                return i
+        return None

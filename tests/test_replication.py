@@ -61,6 +61,16 @@ def restart_node(folder, scheduler, network, node_id, ids=IDS):
     return node
 
 
+def no_conflicts(logs):
+    """Every log is a prefix of every longer one: nodes can be behind, never different."""
+    for log in logs:
+        for other in logs:
+            shorter = min(len(log), len(other))
+            if log[:shorter] != other[:shorter]:
+                return False
+    return True
+
+
 def submit_from_everyone(nodes, count):
     for k in range(count):
         for node in nodes:
@@ -160,6 +170,31 @@ def test_restarted_node_catches_up(tmp_path, seed, conditions):
     scheduler.run_until(120_000)
 
     assert len(a.entries()) == 26
+    assert a.entries() == b.entries() == c.entries()
+
+
+@pytest.mark.parametrize("seed, conditions", NETWORKS)
+def test_partition_stalls_then_heals(tmp_path, seed, conditions):
+    scheduler, network, nodes = make_cluster(tmp_path, seed, **conditions)
+    a, b, c = nodes
+    submit_from_everyone(nodes, 5)
+    scheduler.run_until(50_000)
+    assert all(len(node.entries()) == 15 for node in nodes)
+
+    network.partition(["c"])  # [a b] [c]
+    scheduler.run_until(55_000)  
+    for k in range(3):
+        a.submit({"domain": f"left{k}.com", "issuer": "a"})
+        c.submit({"domain": f"right{k}.com", "issuer": "c"})
+    scheduler.run_until(80_000)
+
+    
+    assert all(len(node.entries()) == 15 for node in nodes)
+    assert no_conflicts([node.entries() for node in nodes])
+
+    network.heal()
+    scheduler.run_until(140_000)
+    assert len(a.entries()) == 21
     assert a.entries() == b.entries() == c.entries()
 
 
