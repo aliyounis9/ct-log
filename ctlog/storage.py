@@ -8,6 +8,8 @@ class FileStorage:
     def __init__(self, path: Path) -> None:
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        # open the file in append mode
+        # if it doesn't exist, it gets created
         self._file = open(self._path, "a")
 
     def append(self, msg: dict) -> None:

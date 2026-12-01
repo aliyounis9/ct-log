@@ -207,6 +207,22 @@ def format_status(node: str, status: dict | None) -> str:
     return "\n".join(lines)
 
 
+def launch(node: str, log_mode: str) -> subprocess.Popen:
+    # log_mode "w" starts a fresh log file, "a" adds to it after a restart
+    log_file = open(LOG_DIR / f"{node}.log", log_mode)
+    if log_mode == "a":
+        log_file.write("--- restarted ---\n")
+        log_file.flush()
+    process = subprocess.Popen(
+        [sys.executable, "-m", "ctlog", "run-node", node],
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        cwd=ROOT,
+    )
+    print(f"{node}: pid {process.pid}, logs/{node}.log")
+    return process
+
+
 class Shell(cmd.Cmd):
     """The prompt. Type help to see the commands."""
 
@@ -291,6 +307,27 @@ class Shell(cmd.Cmd):
             self._processes[arg].send_signal(signal.SIGCONT)
             print(f"{arg} resumed")
 
+    def do_restart(self, arg: str) -> None:
+        """restart NODE"""
+        if arg not in self._processes:
+            print("usage: restart NODE")
+            return
+        if self._processes[arg].poll() is None:
+            print(f"{arg} is still running")
+            return
+        # the new process replays data/<node>.jsonl, then catches up on what it missed
+        self._processes[arg] = launch(arg, "a")
+
+        # wait until it answers, so the next command doesn't find it "down"
+        for _ in range(5):
+            if self._processes[arg].poll() is not None:
+                print(f"{arg} failed to restart, see logs/{arg}.log")
+                return
+            if ask(self._ports[arg], {"cmd": "log"}) is not None:
+                print(f"{arg} restarted")
+                return
+        print(f"{arg} isn't answering yet")
+
     def _is_running(self, node: str, command: str) -> bool:
         if node not in self._processes:
             print(f"usage: {command} NODE")
@@ -319,14 +356,7 @@ def start() -> None:
     LOG_DIR.mkdir(exist_ok=True)
     processes = {}
     for node in ports:
-        log_file = open(LOG_DIR / f"{node}.log", "w")
-        processes[node] = subprocess.Popen(
-            [sys.executable, "-m", "ctlog", "run-node", node],
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            cwd=ROOT,
-        )
-        print(f"{node}: pid {processes[node].pid}, logs/{node}.log")
+        processes[node] = launch(node, "w")
 
     time.sleep(0.5)
     for node, process in processes.items():
