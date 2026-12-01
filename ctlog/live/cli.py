@@ -4,127 +4,26 @@ import argparse
 import asyncio
 import cmd
 import json
-import random
 import shutil
 import signal
 import socket
 import subprocess
 import sys
 import time
-from functools import partial
-from pathlib import Path
 
-from ctlog.faults import NetworkConditions
-from ctlog.live.asyncio_scheduler import AsyncioScheduler
-from ctlog.live.network_process import (
-    forward_to,
-    handle_network_command,
-    pass_to_network,
+from ctlog.live.config import (
+    CONTROL_PORT_OFFSET,
+    DATA_DIR,
+    HOST,
+    LOG_DIR,
+    NETWORK_PORT,
+    ROOT,
+    load_cluster,
 )
-from ctlog.live.udp_endpoint import Address, UdpEndpoint, UdpReceiver
-from ctlog.network import Network
-from ctlog.node import Node
-from ctlog.storage import FileStorage
+from ctlog.live.network_process import run_network
+from ctlog.live.node_process import run_node
 
-HOST = "127.0.0.1"
-CONTROL_PORT_OFFSET = 1000  # control port = protocol port + 1000
-NETWORK_PORT = 9000  # the network process; every message between nodes goes through it
-ROOT = Path(__file__).resolve().parents[2]
-CLUSTER_FILE = ROOT / "cluster_config.json"
-LOG_DIR = ROOT / "logs"
-DATA_DIR = ROOT / "data"
 COLUMN_WIDTH = 26
-
-
-def load_cluster() -> tuple[dict[str, int], NetworkConditions]:
-    config = json.loads(CLUSTER_FILE.read_text())
-    network = config["network"]
-    conditions = NetworkConditions(
-        drop_probability=network["drop_probability"],
-        duplicate_probability=network["duplicate_probability"],
-        latency_ms=tuple(network["latency_ms"]),
-    )
-    return config["nodes"], conditions
-
-
-def handle_node_command(node: Node, request: dict, sender: Address) -> dict:
-    """Commands from the prompt: submit an entry, or send back the log or status."""
-    if request["cmd"] == "submit":
-        try:
-            node.submit(request["entry"])
-        except (TypeError, ValueError) as error:
-            return {"ok": False, "error": str(error)}
-        return {"ok": True}
-    if request["cmd"] == "log":
-        return {"ok": True, "entries": node.entries()}
-    if request["cmd"] == "status":
-        return {"ok": True, "status": node.status()}
-    return {"ok": False, "error": "unknown command"}
-
-
-async def run_network() -> None:
-    ports, conditions = load_cluster()
-    loop = asyncio.get_running_loop()
-    network = Network(
-        AsyncioScheduler(loop), seed=random.randrange(2**32), conditions=conditions
-    )
-
-    # messages from the nodes
-    endpoints_by_address = {}
-    transport, _ = await loop.create_datagram_endpoint(
-        lambda: UdpReceiver(partial(pass_to_network, endpoints_by_address)),
-        local_addr=(HOST, NETWORK_PORT),
-    )
-    for node_id, port in ports.items():
-        address = (HOST, port)
-        endpoints_by_address[address] = network.connect(
-            node_id, forward_to(transport, address)
-        )
-
-    # commands from the prompt
-    await loop.create_datagram_endpoint(
-        lambda: UdpReceiver(partial(handle_network_command, network)),
-        local_addr=(HOST, NETWORK_PORT + CONTROL_PORT_OFFSET),
-    )
-
-    print(f"network: running on port {NETWORK_PORT}", flush=True)
-    await asyncio.Event().wait()
-
-
-async def run_node(node_id: str) -> None:
-    ports, _ = load_cluster()
-
-    def print_entry(entry: dict) -> None:
-        print(f"{node_id}: delivered {entry}", flush=True)
-
-    loop = asyncio.get_running_loop()
-    scheduler = AsyncioScheduler(loop)
-    node = Node(
-        node_id,
-        list(ports),
-        scheduler,
-        FileStorage(DATA_DIR / f"{node_id}.jsonl"),
-        seed=random.randrange(2**32),
-        on_new_entry=print_entry,
-    )
-
-    # messages between nodes, which all go through the network process
-    transport, _ = await loop.create_datagram_endpoint(
-        lambda: UdpReceiver(lambda msg, sender: node.on_message(msg)),
-        local_addr=(HOST, ports[node_id]),
-    )
-    endpoint = UdpEndpoint((HOST, NETWORK_PORT), transport)
-    node.set_endpoint(endpoint)
-    node.start_timers()
-
-    # commands from the prompt
-    await loop.create_datagram_endpoint(
-        lambda: UdpReceiver(partial(handle_node_command, node)),
-        local_addr=(HOST, ports[node_id] + CONTROL_PORT_OFFSET),
-    )
-
-    print(f"{node_id}: running on port {ports[node_id]}", flush=True)
-    await asyncio.Event().wait()  # keeps the node running until it's stopped
 
 
 def ask(port: int, request: dict) -> dict | None:

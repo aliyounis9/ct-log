@@ -1,10 +1,14 @@
 import asyncio
 import json
+import random
+from functools import partial
 from typing import Callable
 
 from ctlog.faults import NetworkConditions
 from ctlog.interfaces import Endpoint
-from ctlog.live.udp_endpoint import Address
+from ctlog.live.asyncio_scheduler import AsyncioScheduler
+from ctlog.live.config import CONTROL_PORT_OFFSET, HOST, NETWORK_PORT, load_cluster
+from ctlog.live.udp_endpoint import Address, UdpReceiver
 from ctlog.network import Network
 
 
@@ -59,3 +63,32 @@ def handle_network_command(network: Network, request: dict, sender: Address) -> 
         },
         "stats": network.get_stats(),
     }
+
+
+async def run_network() -> None:
+    ports, conditions = load_cluster()
+    loop = asyncio.get_running_loop()
+    network = Network(
+        AsyncioScheduler(loop), seed=random.randrange(2**32), conditions=conditions
+    )
+
+    # messages from the nodes
+    endpoints_by_address = {}
+    transport, _ = await loop.create_datagram_endpoint(
+        lambda: UdpReceiver(partial(pass_to_network, endpoints_by_address)),
+        local_addr=(HOST, NETWORK_PORT),
+    )
+    for node_id, port in ports.items():
+        address = (HOST, port)
+        endpoints_by_address[address] = network.connect(
+            node_id, forward_to(transport, address)
+        )
+
+    # commands from the prompt
+    await loop.create_datagram_endpoint(
+        lambda: UdpReceiver(partial(handle_network_command, network)),
+        local_addr=(HOST, NETWORK_PORT + CONTROL_PORT_OFFSET),
+    )
+
+    print(f"network: running on port {NETWORK_PORT}", flush=True)
+    await asyncio.Event().wait()
