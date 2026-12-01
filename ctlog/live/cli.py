@@ -11,16 +11,24 @@ import socket
 import subprocess
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 from ctlog.faults import NetworkConditions
 from ctlog.live.asyncio_scheduler import AsyncioScheduler
+from ctlog.live.network_process import (
+    forward_to,
+    handle_network_command,
+    pass_to_network,
+)
 from ctlog.live.udp_endpoint import Address, UdpEndpoint, UdpReceiver
+from ctlog.network import Network
 from ctlog.node import Node
 from ctlog.storage import FileStorage
 
 HOST = "127.0.0.1"
 CONTROL_PORT_OFFSET = 1000  # control port = protocol port + 1000
+NETWORK_PORT = 9000  # the network process; every message between nodes goes through it
 ROOT = Path(__file__).resolve().parents[2]
 CLUSTER_FILE = ROOT / "cluster_config.json"
 LOG_DIR = ROOT / "logs"
@@ -39,39 +47,52 @@ def load_cluster() -> tuple[dict[str, int], NetworkConditions]:
     return config["nodes"], conditions
 
 
-class ControlReceiver(asyncio.DatagramProtocol):
-    """Handles commands from the prompt."""
+def handle_node_command(node: Node, request: dict, sender: Address) -> dict:
+    """Commands from the prompt: submit an entry, or send back the log or status."""
+    if request["cmd"] == "submit":
+        try:
+            node.submit(request["entry"])
+        except (TypeError, ValueError) as error:
+            return {"ok": False, "error": str(error)}
+        return {"ok": True}
+    if request["cmd"] == "log":
+        return {"ok": True, "entries": node.entries()}
+    if request["cmd"] == "status":
+        return {"ok": True, "status": node.status()}
+    return {"ok": False, "error": "unknown command"}
 
-    def __init__(self, node: Node) -> None:
-        self._node = node
-        self._transport: asyncio.DatagramTransport | None = None
 
-    def connection_made(self, transport: asyncio.DatagramTransport) -> None:
-        self._transport = transport
+async def run_network() -> None:
+    ports, conditions = load_cluster()
+    loop = asyncio.get_running_loop()
+    network = Network(
+        AsyncioScheduler(loop), seed=random.randrange(2**32), conditions=conditions
+    )
 
-    def datagram_received(self, data: bytes, addr: Address) -> None:
-        reply = self._handle(json.loads(data.decode()))
-        self._transport.sendto(json.dumps(reply).encode(), addr)
+    # messages from the nodes
+    endpoints_by_address = {}
+    transport, _ = await loop.create_datagram_endpoint(
+        lambda: UdpReceiver(partial(pass_to_network, endpoints_by_address)),
+        local_addr=(HOST, NETWORK_PORT),
+    )
+    for node_id, port in ports.items():
+        address = (HOST, port)
+        endpoints_by_address[address] = network.connect(
+            node_id, forward_to(transport, address)
+        )
 
-    def _handle(self, request: dict) -> dict:
-        if request["cmd"] == "submit":
-            try:
-                self._node.submit(request["entry"])
-            except (TypeError, ValueError) as error:
-                return {"ok": False, "error": str(error)}
-            return {"ok": True}
-        if request["cmd"] == "log":
-            return {"ok": True, "entries": self._node.entries()}
-        if request["cmd"] == "status":
-            return {"ok": True, "status": self._node.status()}
-        return {"ok": False, "error": "unknown command"}
+    # commands from the prompt
+    await loop.create_datagram_endpoint(
+        lambda: UdpReceiver(partial(handle_network_command, network)),
+        local_addr=(HOST, NETWORK_PORT + CONTROL_PORT_OFFSET),
+    )
+
+    print(f"network: running on port {NETWORK_PORT}", flush=True)
+    await asyncio.Event().wait()
 
 
 async def run_node(node_id: str) -> None:
-    ports, conditions = load_cluster()
-    addresses = {}
-    for other, port in ports.items():
-        addresses[other] = (HOST, port)
+    ports, _ = load_cluster()
 
     def print_entry(entry: dict) -> None:
         print(f"{node_id}: delivered {entry}", flush=True)
@@ -87,19 +108,18 @@ async def run_node(node_id: str) -> None:
         on_new_entry=print_entry,
     )
 
-    # messages between nodes
+    # messages between nodes, which all go through the network process
     transport, _ = await loop.create_datagram_endpoint(
-        lambda: UdpReceiver(node.on_message), local_addr=addresses[node_id]
+        lambda: UdpReceiver(lambda msg, sender: node.on_message(msg)),
+        local_addr=(HOST, ports[node_id]),
     )
-    endpoint = UdpEndpoint(
-        node_id, addresses, transport, scheduler, conditions, random.Random()
-    )
+    endpoint = UdpEndpoint((HOST, NETWORK_PORT), transport)
     node.set_endpoint(endpoint)
     node.start_timers()
 
     # commands from the prompt
     await loop.create_datagram_endpoint(
-        lambda: ControlReceiver(node),
+        lambda: UdpReceiver(partial(handle_node_command, node)),
         local_addr=(HOST, ports[node_id] + CONTROL_PORT_OFFSET),
     )
 
@@ -207,20 +227,36 @@ def format_status(node: str, status: dict | None) -> str:
     return "\n".join(lines)
 
 
-def launch(node: str, log_mode: str) -> subprocess.Popen:
+def launch(name: str, command: list[str], log_mode: str) -> subprocess.Popen:
     # log_mode "w" starts a fresh log file, "a" adds to it after a restart
-    log_file = open(LOG_DIR / f"{node}.log", log_mode)
+    log_file = open(LOG_DIR / f"{name}.log", log_mode)
     if log_mode == "a":
         log_file.write("--- restarted ---\n")
         log_file.flush()
     process = subprocess.Popen(
-        [sys.executable, "-m", "ctlog", "run-node", node],
+        [sys.executable, "-m", "ctlog", *command],
         stdout=log_file,
         stderr=subprocess.STDOUT,
         cwd=ROOT,
     )
-    print(f"{node}: pid {process.pid}, logs/{node}.log")
+    print(f"{name}: pid {process.pid}, logs/{name}.log")
     return process
+
+
+def format_network(reply: dict) -> str:
+    partitions = " ".join("[" + " ".join(group) + "]" for group in reply["partitions"])
+    conditions = reply["conditions"]
+    low, high = conditions["latency_ms"]
+    stats = reply["stats"]
+    return "\n".join(
+        [
+            f"partitions: {partitions}",
+            f"conditions: drop {conditions['drop_probability']}, "
+            f"duplicate {conditions['duplicate_probability']}, latency {low}-{high} ms",
+            f"messages: sent {stats['sent']}, delivered {stats['delivered']}, "
+            f"dropped {stats['dropped']}, duplicated {stats['duplicated']}",
+        ]
+    )
 
 
 class Shell(cmd.Cmd):
@@ -288,6 +324,49 @@ class Shell(cmd.Cmd):
             else:
                 print(format_status(node, reply["status"]))
 
+    def do_partition(self, arg: str) -> None:
+        """partition NODE [NODE ...]"""
+        nodes = arg.split()
+        if not nodes or any(node not in self._ports for node in nodes):
+            print("usage: partition NODE [NODE ...]")
+            return
+        self._ask_network({"cmd": "partition", "nodes": nodes})
+
+    def do_heal(self, arg: str) -> None:
+        """heal"""
+        self._ask_network({"cmd": "heal"})
+
+    def do_conditions(self, arg: str) -> None:
+        """conditions DROP DUPLICATE MIN_MS MAX_MS"""
+        parts = arg.split()
+        try:
+            drop, duplicate = float(parts[0]), float(parts[1])
+            low, high = int(parts[2]), int(parts[3])
+        except (IndexError, ValueError):
+            print("usage: conditions DROP DUPLICATE MIN_MS MAX_MS")
+            return
+        self._ask_network(
+            {
+                "cmd": "conditions",
+                "drop_probability": drop,
+                "duplicate_probability": duplicate,
+                "latency_ms": [low, high],
+            }
+        )
+
+    def do_network(self, arg: str) -> None:
+        """network"""
+        self._ask_network({"cmd": "stats"})
+
+    def _ask_network(self, request: dict) -> None:
+        reply = ask(NETWORK_PORT, request)
+        if reply is None:
+            print("network is down")
+        elif reply["ok"]:
+            print(format_network(reply))
+        else:
+            print(reply["error"])
+
     def do_crash(self, arg: str) -> None:
         """crash NODE"""
         if self._is_running(arg, "crash"):
@@ -316,7 +395,7 @@ class Shell(cmd.Cmd):
             print(f"{arg} is still running")
             return
         # the new process replays data/<node>.jsonl, then catches up on what it missed
-        self._processes[arg] = launch(arg, "a")
+        self._processes[arg] = launch(arg, ["run-node", arg], "a")
 
         # wait until it answers, so the next command doesn't find it "down"
         for _ in range(5):
@@ -354,11 +433,20 @@ def start() -> None:
     ports, _ = load_cluster()
     shutil.rmtree(DATA_DIR, ignore_errors=True)  # every start is a fresh cluster
     LOG_DIR.mkdir(exist_ok=True)
+
+    # the network process first, so the nodes have somewhere to send to
+    network_process = launch("network", ["run-network"], "w")
+    for _ in range(5):
+        if ask(NETWORK_PORT, {"cmd": "stats"}) is not None:
+            break
+
     processes = {}
     for node in ports:
-        processes[node] = launch(node, "w")
+        processes[node] = launch(node, ["run-node", node], "w")
 
     time.sleep(0.5)
+    if network_process.poll() is not None:
+        print("network failed to start, see logs/network.log")
     for node, process in processes.items():
         if process.poll() is not None:
             print(f"{node} failed to start, see logs/{node}.log")
@@ -371,7 +459,8 @@ def start() -> None:
         for process in processes.values():
             process.send_signal(signal.SIGCONT)  # a paused process ignores terminate()
             process.terminate()
-        print("stopped all nodes")
+        network_process.terminate()
+        print("stopped all nodes and the network")
 
 
 def main() -> None:
@@ -380,10 +469,16 @@ def main() -> None:
     commands.add_parser("start")
     run = commands.add_parser("run-node")
     run.add_argument("node_id")
+    commands.add_parser("run-network")
     args = parser.parse_args()
 
     if args.command == "start":
         start()
+    elif args.command == "run-network":
+        try:
+            asyncio.run(run_network())
+        except KeyboardInterrupt:
+            pass
     else:
         try:
             asyncio.run(run_node(args.node_id))
