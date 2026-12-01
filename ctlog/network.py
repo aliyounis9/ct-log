@@ -6,7 +6,7 @@ from ctlog.faults import NetworkConditions, Partitions, fault_delays
 from ctlog.interfaces import Scheduler
 
 
-class SimEndpoint:
+class NetworkEndpoint:
     """A node's connection to the network, through which
     it can only send messages to others."""
 
@@ -19,8 +19,9 @@ class SimEndpoint:
 
 
 class Network:
-    """A simulated network that delivers messages between nodes
-    through the scheduler.
+    """A network that delivers messages between nodes through the scheduler.
+    Used by the simulation (with SimScheduler) and by the live network process
+    (with AsyncioScheduler).
 
     Messages can be dropped, delayed, duplicated, or reordered. They
     also have to be JSON-serializable.
@@ -64,8 +65,8 @@ class Network:
     def get_stats(self) -> dict[str, int]:
         return self._stats.copy()
 
-    def _make_endpoint(self, node_id: str) -> SimEndpoint:
-        return SimEndpoint(self, node_id)
+    def _make_endpoint(self, node_id: str) -> NetworkEndpoint:
+        return NetworkEndpoint(self, node_id)
 
     def connect(self, node: "Node") -> None:
         """Give the node an endpoint to send with, and register

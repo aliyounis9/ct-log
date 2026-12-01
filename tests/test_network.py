@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import Mock
 from ctlog.faults import NetworkConditions
-from ctlog.sim.network import Network
+from ctlog.network import Network
 from ctlog.sim.scheduler import SimScheduler
 
 

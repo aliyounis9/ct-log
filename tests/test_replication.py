@@ -3,7 +3,7 @@ import string
 from functools import partial
 import pytest
 from ctlog.faults import NetworkConditions
-from ctlog.sim.network import Network
+from ctlog.network import Network
 from ctlog.sim.scheduler import SimScheduler
 from ctlog.storage import FileStorage
 from ctlog.node import Node
