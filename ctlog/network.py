@@ -51,6 +51,9 @@ class Network:
         """Replace the fault conditions for messages from now on."""
         self._conditions = conditions
 
+    def get_conditions(self) -> NetworkConditions:
+        return self._conditions
+
     def partition(self, nodes: list[str]) -> None:
         """Split the listed nodes off into a new partition."""
         self._partitions.split_off(nodes)
@@ -68,23 +71,23 @@ class Network:
     def _make_endpoint(self, node_id: str) -> NetworkEndpoint:
         return NetworkEndpoint(self, node_id)
 
-    def connect(self, node: "Node") -> None:
-        """Give the node an endpoint to send with, and register
-        its handler to receive messages."""
-        if node.node_id in self._handlers:
-            raise ValueError(f"Node {node.node_id} already exists on the network.")
-        self._partitions.add(node.node_id)
-        self._attach(node)
+    def connect(self, node_id: str, deliver: Callable[[dict], None]) -> NetworkEndpoint:
+        """Add a node: deliver(msg) is called for every message sent to it.
+        Returns the endpoint the node sends with."""
+        if node_id in self._handlers:
+            raise ValueError(f"Node {node_id} already exists on the network.")
+        self._partitions.add(node_id)
+        return self._attach(node_id, deliver)
 
-    def reconnect(self, node: "Node") -> None:
-        """Point an existing node ID at a new node object (a restarted node)."""
-        if node.node_id not in self._handlers:
-            raise ValueError(f"Node {node.node_id} was never connected.")
-        self._attach(node)
+    def reconnect(self, node_id: str, deliver: Callable[[dict], None]) -> NetworkEndpoint:
+        """Messages for an existing node now go to deliver (a restarted node)."""
+        if node_id not in self._handlers:
+            raise ValueError(f"Node {node_id} was never connected.")
+        return self._attach(node_id, deliver)
 
-    def _attach(self, node: "Node") -> None:
-        node.set_endpoint(self._make_endpoint(node.node_id))
-        self._handlers[node.node_id] = node.on_message
+    def _attach(self, node_id: str, deliver: Callable[[dict], None]) -> NetworkEndpoint:
+        self._handlers[node_id] = deliver
+        return self._make_endpoint(node_id)
 
     def _send(self, frm: str, to: str, msg: dict) -> None:
         """Add the sender to the message, serialize the message,

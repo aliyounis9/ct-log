@@ -48,7 +48,8 @@ def make_cluster(folder, seed=0, start_timers=True, num_nodes=3, **conditions):
         for node_id in ids
     ]
     for node in nodes:
-        network.connect(node)
+        endpoint = network.connect(node.node_id, node.on_message)
+        node.set_endpoint(endpoint)
         if start_timers:
             node.start_timers()
     return scheduler, network, nodes
@@ -56,7 +57,8 @@ def make_cluster(folder, seed=0, start_timers=True, num_nodes=3, **conditions):
 
 def restart_node(folder, scheduler, network, node_id, ids=IDS):
     node = Node(node_id, ids, scheduler, FileStorage(folder / f"{node_id}.jsonl"))
-    network.reconnect(node)
+    endpoint = network.reconnect(node_id, node.on_message)
+    node.set_endpoint(endpoint)
     node.start_timers()
     return node
 

@@ -8,12 +8,10 @@ from ctlog.sim.scheduler import SimScheduler
 def make_network(seed=0, **conditions):
     scheduler = SimScheduler()
     network = Network(scheduler, seed=seed, conditions=NetworkConditions(**conditions))
-    a = Mock(node_id="a")
-    b = Mock(node_id="b")
-    network.connect(a)
-    network.connect(b)
-    a.endpoint = a.set_endpoint.call_args.args[0]
-    b.endpoint = b.set_endpoint.call_args.args[0]
+    a = Mock()
+    b = Mock()
+    a.endpoint = network.connect("a", a.on_message)
+    b.endpoint = network.connect("b", b.on_message)
     return scheduler, network, a, b
 
 
@@ -111,7 +109,7 @@ def test_bad_sends_and_connects_raise():
     with pytest.raises(ValueError):
         a.endpoint.send("c", {"x": 1})
     with pytest.raises(ValueError):
-        network.connect(Mock(node_id="a"))
+        network.connect("a", Mock())
     with pytest.raises(TypeError):  # a set is not JSON-serializable
         a.endpoint.send("b", {"x": {1, 2}})
     assert network.get_stats()["sent"] == 0
@@ -135,8 +133,8 @@ def test_reconnect_sends_messages_to_the_new_node():
     scheduler, network, a, b = make_network()
     a.endpoint.send("b", {"x": 1})  # still on its way when b restarts
 
-    restarted_b = Mock(node_id="b")
-    network.reconnect(restarted_b)
+    restarted_b = Mock()
+    network.reconnect("b", restarted_b.on_message)
     scheduler.run_until(1000)
 
     assert received(restarted_b) == [{"x": 1, "from": "a"}]
@@ -146,7 +144,7 @@ def test_reconnect_sends_messages_to_the_new_node():
 def test_reconnect_needs_a_node_that_was_connected():
     scheduler, network, a, b = make_network()
     with pytest.raises(ValueError):
-        network.reconnect(Mock(node_id="c"))
+        network.reconnect("c", Mock())
 
 
 def test_partition_blocks_messages_until_healed():
@@ -169,3 +167,9 @@ def test_partition_needs_known_nodes():
     scheduler, network, a, b = make_network()
     with pytest.raises(ValueError):
         network.partition(["z"])
+
+
+def test_conditions_can_be_changed_and_read_back():
+    scheduler, network, a, b = make_network()
+    network.set_conditions(NetworkConditions(drop_probability=0.5))
+    assert network.get_conditions().drop_probability == 0.5
