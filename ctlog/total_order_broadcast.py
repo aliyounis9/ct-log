@@ -53,7 +53,7 @@ class TotalOrderBroadcast:
 
     def _waiting_for(self, timestamp: int, origin: str) -> list[str]:
         # It's only safe to deliver a message if it has a timestamp
-        # that's not bigger than than other nodes' latest timestamps
+        # that's not bigger than other nodes' latest timestamps
         # But we can safely exclude the origin since its own messages are guaranteed
         # to be delivered in order (FIFO)
         # And we can ignore THIS node --> a node's own messages don't go through the network,

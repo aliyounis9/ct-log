@@ -45,9 +45,8 @@ class Partitions:
     Every node starts in the main partition, and heal() brings them all back to it."""
 
     def __init__(self) -> None:
-        self._groups: list[list[str]] = [
-            []
-        ]  # self._groups[0] is the main partition by default
+        # self._groups[0] is the main partition by default
+        self._groups: list[list[str]] = [[]]
 
     def add(self, node: str) -> None:
         """A new node joins the main partition."""
@@ -57,6 +56,7 @@ class Partitions:
 
     def split_off(self, nodes: list[str]) -> None:
         """The listed nodes leave their partitions and form a new one together."""
+        nodes = sorted(set(nodes))  # "partition a a" means just a
         for node in nodes:
             if self._find(node) is None:
                 raise ValueError(f"Node {node} doesn't exist.")
@@ -64,7 +64,7 @@ class Partitions:
             for node in nodes:
                 if node in group:
                     group.remove(node)
-        self._groups.append(list(nodes))
+        self._groups.append(nodes)
 
     def heal(self) -> None:
         everyone = []

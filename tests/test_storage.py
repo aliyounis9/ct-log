@@ -40,6 +40,17 @@ def test_half_written_last_line_is_skipped(tmp_path):
     assert FileStorage(path).load() == [MSG_1]
 
 
+def test_message_after_a_half_written_line_is_kept(tmp_path):
+    # killed while writing MSG_2, restarted, then saved MSG_3
+    path = tmp_path / FILE_NAME
+    path.write_text(json.dumps(MSG_1) + "\n" + json.dumps(MSG_2)[:10])
+    msg_3 = {"type": "broadcast", "origin": "a", "seq": 2, "body": {"n": 3}}
+    FileStorage(path).append(msg_3)
+
+    # and restarted again
+    assert FileStorage(path).load() == [MSG_1, msg_3]
+
+
 def test_broken_line_in_the_middle_raises(tmp_path):
     path = tmp_path / FILE_NAME
     path.write_text(json.dumps(MSG_1)[:10] + "\n" + json.dumps(MSG_2) + "\n")

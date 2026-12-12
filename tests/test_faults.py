@@ -43,6 +43,13 @@ def test_split_off_moves_nodes_into_a_new_partition():
     assert partitions.groups() == [["a"], ["e"], ["c"], ["b", "d"]]
 
 
+def test_a_node_named_twice_is_split_off_once():
+    partitions = make_partitions()
+    partitions.split_off(["a", "a"])
+    partitions.heal()
+    assert partitions.groups() == [NODES]
+
+
 def test_nodes_only_reach_their_own_partition():
     partitions = make_partitions()
     partitions.split_off(["c"])

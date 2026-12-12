@@ -3,9 +3,9 @@ from enum import Enum, auto
 from typing import Callable
 
 from ctlog.fifo_broadcast import FIFOBroadcast
+from ctlog.interfaces import Endpoint, Scheduler
 from ctlog.log import Log, encode_entry
 from ctlog.storage import FileStorage
-from ctlog.interfaces import Endpoint, Scheduler
 from ctlog.total_order_broadcast import TotalOrderBroadcast
 
 

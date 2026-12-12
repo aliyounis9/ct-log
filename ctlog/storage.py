@@ -8,6 +8,7 @@ class FileStorage:
     def __init__(self, path: Path) -> None:
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._drop_half_written_line()
         # open the file in append mode
         # if it doesn't exist, it gets created
         self._file = open(self._path, "a")
@@ -20,6 +21,15 @@ class FileStorage:
         # buffer to fill up or the file to close.
         # This makes messages survive if the process gets killed.
         self._file.flush()
+
+    def _drop_half_written_line(self) -> None:
+        """If the process was killed while writing, the file ends in the middle of a
+        line. Cut that piece off, so the next message starts on a line of its own."""
+        if not self._path.exists():
+            return
+        text = self._path.read_text()
+        if text and not text.endswith("\n"):
+            self._path.write_text(text[: text.rfind("\n") + 1])
 
     def load(self) -> list[dict]:
         lines = self._path.read_text().splitlines()

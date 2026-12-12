@@ -2,8 +2,8 @@ from typing import Callable
 
 
 class FIFOBroadcast:
-    """Gets all message to every node (exactly once)
-    in the order its origins sent them."""
+    """Delivers every message to every node exactly once, in the order its origin
+    sent them."""
 
     def __init__(
         self,
