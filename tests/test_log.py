@@ -1,4 +1,5 @@
 import pytest
+from ctlog import merkle
 from ctlog.log import Log, encode_entry, decode_entry
 
 CERT = {"domain": "minerva.edu", "issuer": "Let's Encrypt"}
@@ -102,3 +103,35 @@ def test_key_order_gives_identical_encoding():
 def test_decoding_gives_original_entry():
     encoded_entry = encode_entry(CERT)
     assert decode_entry(encoded_entry) == CERT
+
+
+def test_empty_log_has_the_empty_root():
+    assert Log().root() == merkle.root([])
+
+
+def test_root_is_the_merkle_root_of_the_encoded_entries():
+    log = Log()
+    entries = [{"domain": f"site{i}.com"} for i in range(5)]
+    for entry in entries:
+        log.append_entry(entry)
+    assert log.root() == merkle.root([encode_entry(entry) for entry in entries])
+
+
+def test_key_order_gives_identical_root():
+    first, second = Log(), Log()
+    first.append_entry({"domain": "minerva.edu", "issuer": "Let's Encrypt"})
+    second.append_entry({"issuer": "Let's Encrypt", "domain": "minerva.edu"})
+    assert first.root() == second.root()
+
+
+def test_log_proofs_verify():
+    log = Log()
+    for i in range(3):
+        log.append_entry({"domain": f"site{i}.com"})
+    old_root = log.root()
+    for i in range(3, 5):
+        log.append_entry({"domain": f"site{i}.com"})
+
+    entry = encode_entry({"domain": "site2.com"})
+    assert merkle.verify_inclusion(entry, 2, 5, log.inclusion_proof(2), log.root())
+    assert merkle.verify_consistency(3, 5, old_root, log.root(), log.consistency_proof(3))

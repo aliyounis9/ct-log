@@ -73,6 +73,10 @@ def no_conflicts(logs):
     return True
 
 
+def same_root(nodes):
+    return len({node.root() for node in nodes}) == 1
+
+
 def submit_from_everyone(nodes, count):
     for k in range(count):
         for node in nodes:
@@ -119,6 +123,7 @@ def test_logs_end_up_identical(tmp_path, seed, conditions):
             assert domains_from(node, issuer) == [f"site{k}.com" for k in range(50)]
     a, b, c = (node.entries() for node in nodes)
     assert a == b == c
+    assert same_root(nodes)
 
 
 def test_no_repair_without_timers(tmp_path):
@@ -173,6 +178,7 @@ def test_restarted_node_catches_up(tmp_path, seed, conditions):
 
     assert len(a.entries()) == 26
     assert a.entries() == b.entries() == c.entries()
+    assert same_root([a, b, c])
 
 
 @pytest.mark.parametrize("seed, conditions", NETWORKS)
@@ -193,11 +199,13 @@ def test_partition_stalls_then_heals(tmp_path, seed, conditions):
     
     assert all(len(node.entries()) == 15 for node in nodes)
     assert no_conflicts([node.entries() for node in nodes])
+    assert same_root(nodes)
 
     network.heal()
     scheduler.run_until(140_000)
     assert len(a.entries()) == 21
     assert a.entries() == b.entries() == c.entries()
+    assert same_root(nodes)
 
 
 @pytest.mark.parametrize("interval_ms", [1, 300], ids=["fast", "spaced"])
@@ -210,6 +218,7 @@ def test_logs_end_up_identical_over_time(tmp_path, seed, conditions, interval_ms
     a, b, c = (node.entries() for node in nodes)
     assert len(a) == 30
     assert a == b == c
+    assert same_root(nodes)
     for node in nodes:  # entries sent to the same node keep their order
         assert [e for e in a if e["issuer"] == node.node_id] == [
             e for e in submitted if e["issuer"] == node.node_id
@@ -224,3 +233,4 @@ def test_ten_nodes_end_up_identical(tmp_path):
     logs = [node.entries() for node in nodes]
     assert len(logs[0]) == 30
     assert all(log == logs[0] for log in logs)
+    assert same_root(nodes)

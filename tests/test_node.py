@@ -113,3 +113,12 @@ def test_new_node_on_the_same_file_gets_its_log_back(tmp_path):
     after_restart.submit({"domain": "google.com", "issuer": "DigiNotar"})
     saved_seqs = [msg["seq"] for msg in FileStorage(path).load()]
     assert saved_seqs == [1, 2]  # the restarted node didn't reuse seq 1
+
+
+def test_status_includes_the_root(tmp_path):
+    # one node with no peers delivers right away
+    node = Node("a", ["a"], SimScheduler(), FileStorage(tmp_path / "a.jsonl"))
+    empty_root = node.status()["root"]
+    node.submit(CERT)
+    assert node.status()["root"] == node.root().hex()
+    assert node.status()["root"] != empty_root

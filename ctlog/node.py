@@ -82,10 +82,20 @@ class Node:
     def entries(self) -> list[dict]:
         return [self._log.get_entry_at(i) for i in range(len(self._log))]
 
+    def root(self) -> bytes:
+        return self._log.root()
+
+    def inclusion_proof(self, index: int) -> list[bytes]:
+        return self._log.inclusion_proof(index)
+
+    def consistency_proof(self, old_size: int) -> list[bytes]:
+        return self._log.consistency_proof(old_size)
+
     def status(self) -> dict:
         return {
             "state": self._state.name.lower(),
             "log_size": len(self._log),
+            "root": self.root().hex(),  # hex because status is sent as JSON
             "fifo": self._fifo.snapshot(),
             "tob": self._tob.snapshot(),
         }

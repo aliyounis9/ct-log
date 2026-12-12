@@ -20,10 +20,13 @@ from ctlog.live.config import (
     ROOT,
     load_cluster,
 )
+from ctlog import merkle
 from ctlog.live.network_process import run_network
 from ctlog.live.node_process import run_node
+from ctlog.log import encode_entry
 
 COLUMN_WIDTH = 26
+SHORT_ROOT = 8  # hex characters of a root shown on screen
 
 
 def ask(port: int, request: dict) -> dict | None:
@@ -88,6 +91,20 @@ def side_by_side(logs: dict[str, list[dict] | None]) -> str:
     return "\n".join(lines)
 
 
+def format_roots(roots: dict[str, str | None], sizes: dict[str, int | None]) -> str:
+    """One line with each node's root; nodes with the same size must have the same root."""
+    largest = max((size for size in sizes.values() if size is not None), default=0)
+    parts = []
+    for node, root in roots.items():
+        if root is None:
+            parts.append(f"{node} DOWN")
+        elif sizes[node] < largest:
+            parts.append(f"{node} {root[:SHORT_ROOT]} (behind)")
+        else:
+            parts.append(f"{node} {root[:SHORT_ROOT]}")
+    return "roots: " + "   ".join(parts)
+
+
 def format_status(node: str, status: dict | None) -> str:
     if status is None:
         return f"{node}: no answer"
@@ -95,7 +112,8 @@ def format_status(node: str, status: dict | None) -> str:
     tob = status["tob"]
 
     lines = [
-        f"{node}: {status['state']}, {status['log_size']} entries, clock {tob['clock']}"
+        f"{node}: {status['state']}, {status['log_size']} entries, "
+        f"root {status['root'][:SHORT_ROOT]}, clock {tob['clock']}"
     ]
     lines.append("  fifo")
     lines.append(f"    have: {fifo['have']}")
@@ -199,13 +217,105 @@ class Shell(cmd.Cmd):
     def do_inspect(self, arg: str) -> None:
         """inspect"""
         logs = {}
+        roots = {}
+        sizes = {}
         for node, port in self._ports.items():
             reply = ask(port, {"cmd": "log"})
             if reply is None:
-                logs[node] = None
+                logs[node], roots[node], sizes[node] = None, None, None
             else:
                 logs[node] = reply["entries"]
+                roots[node] = reply["root"]
+                sizes[node] = len(reply["entries"])
         print(side_by_side(logs))
+        print(format_roots(roots, sizes))
+
+    def do_prove(self, arg: str) -> None:
+        """prove NODE INDEX: check that entry INDEX is in NODE's log, using another node's root"""
+        parts = arg.split()
+        if len(parts) != 2 or parts[0] not in self._ports or not parts[1].isdigit():
+            print("usage: prove NODE INDEX")
+            return
+        node, index = parts[0], int(parts[1])
+
+        reply = ask(self._ports[node], {"cmd": "proof", "index": index})
+        if reply is None:
+            print(f"{node}: down")
+            return
+        if not reply["ok"]:
+            print(f"{node}: {reply['error']}")
+            return
+        entry, size = reply["entry"], reply["size"]
+        proof = [bytes.fromhex(h) for h in reply["proof"]]
+        print(f"entry {index} on {node}: {entry['domain']} ({entry['issuer']})")
+        print(f"proof from {node}: {len(proof)} hashes, log size {size}")
+
+        checker = self._other_node_with_size(node, size)
+        if checker is None:
+            print(f"no other node has {size} entries right now, try again in a moment")
+            return
+        other, root = checker
+        included = merkle.verify_inclusion(
+            encode_entry(entry), index, size, proof, bytes.fromhex(root)
+        )
+        result = "included" if included else "NOT included"
+        print(f"checked against {other}'s root {root[:SHORT_ROOT]}: {result}")
+
+    def do_consistent(self, arg: str) -> None:
+        """consistent NODE NODE: check that the shorter log is the start of the longer one"""
+        parts = arg.split()
+        if len(parts) != 2 or any(node not in self._ports for node in parts):
+            print("usage: consistent NODE NODE")
+            return
+
+        statuses = {}
+        for node in parts:
+            reply = ask(self._ports[node], {"cmd": "status"})
+            if reply is None:
+                print(f"{node}: down")
+                return
+            statuses[node] = reply["status"]
+        behind, ahead = sorted(parts, key=lambda node: statuses[node]["log_size"])
+        old_size, old_root = statuses[behind]["log_size"], statuses[behind]["root"]
+        if old_size == 0:
+            print(f"{behind}'s log is empty, nothing to check")
+            return
+
+        reply = ask(self._ports[ahead], {"cmd": "consistency", "old_size": old_size})
+        if reply is None:
+            print(f"{ahead}: down")
+            return
+        if not reply["ok"]:
+            print(f"{ahead}: {reply['error']}")
+            return
+        proof = [bytes.fromhex(h) for h in reply["proof"]]
+        print(
+            f"{behind} has {old_size} entries (root {old_root[:SHORT_ROOT]}), "
+            f"{ahead} has {reply['size']} (root {reply['root'][:SHORT_ROOT]})"
+        )
+        print(f"proof from {ahead}: {len(proof)} hashes")
+
+        consistent = merkle.verify_consistency(
+            old_size,
+            reply["size"],
+            bytes.fromhex(old_root),
+            bytes.fromhex(reply["root"]),
+            proof,
+        )
+        if consistent:
+            print(f"{behind}'s log is the start of {ahead}'s log: consistent")
+        else:
+            print(f"{behind}'s log is NOT the start of {ahead}'s log: conflict")
+
+    def _other_node_with_size(self, node: str, size: int) -> tuple[str, str] | None:
+        """Another node whose log has exactly size entries, and its root."""
+        for other, port in self._ports.items():
+            if other == node:
+                continue
+            reply = ask(port, {"cmd": "status"})
+            if reply is not None and reply["status"]["log_size"] == size:
+                return other, reply["status"]["root"]
+        return None
 
     def do_status(self, arg: str) -> None:
         """status [NODE]"""

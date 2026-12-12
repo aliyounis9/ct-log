@@ -1,5 +1,7 @@
 import json
 
+from ctlog import merkle
+
 
 def encode_entry(entry):
     if not isinstance(entry, dict):
@@ -44,3 +46,14 @@ class Log:
 
     def __len__(self):
         return len(self._entries)
+
+    # the Merkle tree is computed from the encoded entries whenever it's needed
+
+    def root(self) -> bytes:
+        return merkle.root(self._entries)
+
+    def inclusion_proof(self, index: int) -> list[bytes]:
+        return merkle.inclusion_proof(self._entries, index)
+
+    def consistency_proof(self, old_size: int) -> list[bytes]:
+        return merkle.consistency_proof(self._entries, old_size)
