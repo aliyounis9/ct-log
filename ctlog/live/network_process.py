@@ -10,6 +10,7 @@ from ctlog.live.asyncio_scheduler import AsyncioScheduler
 from ctlog.live.config import CONTROL_PORT_OFFSET, HOST, NETWORK_PORT, load_cluster
 from ctlog.live.udp_endpoint import Address, UdpReceiver
 from ctlog.network import Network
+from ctlog.recording import CountingEndpoint, TrafficCounter
 
 
 def forward_to(
@@ -23,6 +24,15 @@ def forward_to(
     return deliver
 
 
+def count_and_forward(
+    traffic: TrafficCounter, node_id: str, forward: Callable[[dict], None], msg: dict
+) -> None:
+    """Counts a message the network delivers to node_id (for the recorder),
+    then sends it on."""
+    traffic.count_delivered(msg["from"], node_id)
+    forward(msg)
+
+
 def pass_to_network(
     endpoints_by_address: dict[Address, Endpoint], packet: dict, sender: Address
 ) -> None:
@@ -33,8 +43,11 @@ def pass_to_network(
         endpoint.send(packet["to"], packet["msg"])
 
 
-def handle_network_command(network: Network, request: dict, sender: Address) -> dict:
-    """Commands from the prompt: partitions, conditions and stats."""
+def handle_network_command(
+    network: Network, traffic: TrafficCounter, request: dict, sender: Address
+) -> dict:
+    """Commands from the prompt: partitions, conditions and stats. "traffic" also
+    sends the messages per pair since the last "traffic" (for the recorder)."""
     try:
         if request["cmd"] == "partition":
             network.partition(request["nodes"])
@@ -47,13 +60,13 @@ def handle_network_command(network: Network, request: dict, sender: Address) -> 
                 latency_ms=tuple(request["latency_ms"]),
             )
             network.set_conditions(conditions)
-        elif request["cmd"] != "stats":
+        elif request["cmd"] not in ("stats", "traffic"):
             return {"ok": False, "error": "unknown command"}
     except ValueError as error:
         return {"ok": False, "error": str(error)}
 
     conditions = network.get_conditions()
-    return {
+    reply = {
         "ok": True,
         "partitions": network.get_partitions(),
         "conditions": {
@@ -63,6 +76,9 @@ def handle_network_command(network: Network, request: dict, sender: Address) -> 
         },
         "stats": network.get_stats(),
     }
+    if request["cmd"] == "traffic":
+        reply["traffic"] = traffic.take()
+    return reply
 
 
 async def run_network() -> None:
@@ -78,15 +94,16 @@ async def run_network() -> None:
         lambda: UdpReceiver(partial(pass_to_network, endpoints_by_address)),
         local_addr=(HOST, NETWORK_PORT),
     )
+    traffic = TrafficCounter()
     for node_id, port in ports.items():
         address = (HOST, port)
-        endpoints_by_address[address] = network.connect(
-            node_id, forward_to(transport, address)
-        )
+        deliver = partial(count_and_forward, traffic, node_id, forward_to(transport, address))
+        endpoint = network.connect(node_id, deliver)
+        endpoints_by_address[address] = CountingEndpoint(endpoint, node_id, traffic)
 
     # commands from the prompt
     await loop.create_datagram_endpoint(
-        lambda: UdpReceiver(partial(handle_network_command, network)),
+        lambda: UdpReceiver(partial(handle_network_command, network, traffic)),
         local_addr=(HOST, NETWORK_PORT + CONTROL_PORT_OFFSET),
     )
 
