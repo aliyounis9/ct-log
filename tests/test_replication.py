@@ -4,9 +4,9 @@ from functools import partial
 import pytest
 from ctlog.faults import NetworkConditions
 from ctlog.network import Network
-from ctlog.sim.scheduler import SimScheduler
-from ctlog.storage import FileStorage
 from ctlog.node import Node
+from ctlog.sim_scheduler import SimScheduler
+from ctlog.storage import FileStorage
 
 IDS = ["a", "b", "c"]
 SEED_RANGE = 1999

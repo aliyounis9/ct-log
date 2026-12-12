@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import Mock
 from ctlog.faults import NetworkConditions
 from ctlog.network import Network
-from ctlog.sim.scheduler import SimScheduler
+from ctlog.sim_scheduler import SimScheduler
 
 
 def make_network(seed=0, **conditions):

@@ -49,14 +49,15 @@ def plan_crashes(rng: random.Random, ids: list[str], max_crashed: int) -> list[d
 
 
 def plan_partitions(rng: random.Random, ids: list[str]) -> list[dict]:
+    """Split off 1 up to half of the nodes for 2-8 s, then heal for 1-3 s."""
     events = []
-    t = rng.randint(3_000, 8_000)
+    t = rng.randint(1_000, 3_000)
     while t < UNSTABLE_MS:
-        group = sorted(rng.sample(ids, rng.randint(1, 2)))
+        group = sorted(rng.sample(ids, rng.randint(1, len(ids) // 2)))
         events.append({"time_ms": t, "kind": "partition", "nodes": group})
         t += rng.randint(2_000, 8_000)
         if t >= UNSTABLE_MS:
             break  # stabilizing heals it
         events.append({"time_ms": t, "kind": "heal"})
-        t += rng.randint(2_000, 8_000)
+        t += rng.randint(1_000, 3_000)
     return events

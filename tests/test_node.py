@@ -2,7 +2,7 @@ import pytest
 from unittest.mock import Mock
 from ctlog.interfaces import Endpoint
 from ctlog.node import Node, NodeState
-from ctlog.sim.scheduler import SimScheduler
+from ctlog.sim_scheduler import SimScheduler
 from ctlog.storage import FileStorage
 
 CERT = {"domain": "minerva.edu", "issuer": "Let's Encrypt"}

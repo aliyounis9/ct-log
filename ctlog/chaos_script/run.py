@@ -8,20 +8,21 @@ from pathlib import Path
 from typing import Callable
 
 from ctlog import merkle
+from ctlog.chaos_script.plan import STABLE_MS, UNSTABLE_MS, make_plan
+from ctlog.chaos_script.snapshot_checks import check_between_nodes, is_start_of, log_size
 from ctlog.faults import NetworkConditions
 from ctlog.network import Network
 from ctlog.node import Node, NodeState
-from ctlog.sim.chaos.snapshot_checks import check_between_nodes, is_start_of, log_size
-from ctlog.sim.chaos.plan import STABLE_MS, UNSTABLE_MS, make_plan
-from ctlog.sim.scheduler import SimScheduler
+from ctlog.recording import CountingEndpoint, TrafficCounter, node_details
+from ctlog.sim_scheduler import SimScheduler
 from ctlog.storage import FileStorage
 
-NUM_NODES = 5
-MAX_CRASHED = 2
+CHAOS_NODES = 5
+CHAOS_MAX_CRASHED = 2
 SNAPSHOT_EVERY_MS = 500
 SEED_RANGE = 2**32
 
-DEFAULT_CONDITIONS = NetworkConditions(
+CHAOS_CONDITIONS = NetworkConditions(
     drop_probability=0.3, duplicate_probability=0.3, latency_ms=(1, 200)
 )
 
@@ -31,12 +32,12 @@ class ChaosRun:
         self,
         folder: Path,
         seed: int,
-        num_nodes: int = NUM_NODES,
-        max_crashed: int = MAX_CRASHED,
-        conditions: NetworkConditions = DEFAULT_CONDITIONS,
+        num_nodes: int = CHAOS_NODES,
+        max_crashed: int = CHAOS_MAX_CRASHED,
+        conditions: NetworkConditions = CHAOS_CONDITIONS,
     ) -> None:
         self.seed = seed
-        # nodes ids are alphabet letters (a, b, c, ....z)
+        # node ids are a, b, c, ...
         self.ids = list(string.ascii_lowercase[:num_nodes])
         self.max_crashed = max_crashed
         self.conditions = conditions
@@ -49,6 +50,7 @@ class ChaosRun:
         self.network = Network(
             self.scheduler, seed=self._rng.randrange(SEED_RANGE), conditions=conditions
         )
+        self._traffic = TrafficCounter()  # messages between nodes, for the visualization
         self.nodes: dict[str, Node] = {}
         for node_id in self.ids:
             self._start_node(node_id)
@@ -80,6 +82,9 @@ class ChaosRun:
             "unstable_ms": UNSTABLE_MS,
             "events": self.plan,
             "snapshots": self.snapshots,
+            # every node's log at the end; append-only (checked at every snapshot)
+            # means its log at any snapshot is the first `size` entries of this
+            "logs": {node_id: node.entries() for node_id, node in self.nodes.items()},
         }
 
     def _start_node(self, node_id: str) -> None:
@@ -87,13 +92,21 @@ class ChaosRun:
         storage = FileStorage(self._folder / f"{node_id}.jsonl")
         seed = self._rng.randrange(SEED_RANGE)
         node = Node(node_id, self.ids, self.scheduler, storage, seed=seed)
+        deliver = partial(self._deliver, node)
         if node_id in self.nodes:
-            endpoint = self.network.reconnect(node_id, node.on_message)
+            endpoint = self.network.reconnect(node_id, deliver)
         else:
-            endpoint = self.network.connect(node_id, node.on_message)
-        node.set_endpoint(endpoint)
+            endpoint = self.network.connect(node_id, deliver)
+        node.set_endpoint(CountingEndpoint(endpoint, node_id, self._traffic))
         node.start_timers()
         self.nodes[node_id] = node
+
+    def _deliver(self, node: Node, msg: dict) -> None:
+        """Hands a message to the node, and counts it if the node is running
+        (a crashed node ignores it, so for the visualization it's lost)."""
+        if node.state is NodeState.RUNNING:
+            self._traffic.count_delivered(msg["from"], node.node_id)
+        node.on_message(msg)
 
     def _do(self, event: dict) -> None:
         kind = event["kind"]
@@ -143,6 +156,7 @@ class ChaosRun:
                 "state": node.state.name.lower(),
                 "size": log_size(node),
                 "root": node.root().hex(),
+                **node_details(node.status()),
             }
         self.snapshots.append(
             {
@@ -150,5 +164,7 @@ class ChaosRun:
                 "nodes": nodes,
                 "partitions": self.network.get_partitions(),
                 "problems": problems,
+                "traffic": self._traffic.take(),
+                "network": self.network.get_stats(),
             }
         )

@@ -1,10 +1,10 @@
 """Checks on a finished chaos run, each giving (holds, what was found)."""
 
 from ctlog import merkle
+from ctlog.chaos_script.run import ChaosRun
+from ctlog.chaos_script.snapshot_checks import log_size
 from ctlog.log import encode_entry
 from ctlog.node import Node, NodeState
-from ctlog.sim.chaos.snapshot_checks import log_size
-from ctlog.sim.chaos.run import ChaosRun
 
 
 def check_run(chaos: ChaosRun) -> list[tuple[bool, str]]:
@@ -20,14 +20,14 @@ def check_run(chaos: ChaosRun) -> list[tuple[bool, str]]:
 
 
 def faults_happened(chaos: ChaosRun) -> tuple[bool, str]:
-    """The run really had faults, otherwise passing would mean nothing."""
+    """The run really had faults, otherwise passing would mean nothing. Rejected
+    submits are only counted: whether one lands on a crashed node is luck."""
     kinds = [event["kind"] for event in chaos.plan]
     rejected = [event for event in chaos.plan if event.get("accepted") is False]
     holds = all(kind in kinds for kind in ["crash", "restart", "partition", "heal"])
-    holds = holds and len(rejected) > 0
     return holds, (
         f"faults happened: {kinds.count('crash')} crashes, {kinds.count('restart')} restarts, "
-        f"{kinds.count('partition')} partitions, {len(rejected)} submits rejected"
+        f"{kinds.count('partition')} partitions, {len(rejected)} submits rejected (sent to a crashed node)"
     )
 
 
@@ -113,6 +113,6 @@ def is_proven_included(entry: dict, size: int, root: bytes, node: Node) -> bool:
     entries = node.entries()
     if entry not in entries:
         return False
-    index = entries.index(entry)  # the node finds where the entry is
+    index = entries.index(entry)
     proof = node.inclusion_proof(index)
     return merkle.verify_inclusion(encode_entry(entry), index, size, proof, root)

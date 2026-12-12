@@ -1,12 +1,12 @@
 import random
 import pytest
 from ctlog import merkle
+from ctlog.chaos_script.final_checks import check_run, faults_happened, is_proven_included
+from ctlog.chaos_script.plan import make_plan
+from ctlog.chaos_script.run import ChaosRun
+from ctlog.chaos_script.snapshot_checks import check_between_nodes, is_start_of
 from ctlog.node import Node
-from ctlog.sim.chaos.snapshot_checks import check_between_nodes, is_start_of
-from ctlog.sim.chaos.final_checks import check_run, is_proven_included
-from ctlog.sim.chaos.plan import make_plan
-from ctlog.sim.chaos.run import ChaosRun
-from ctlog.sim.scheduler import SimScheduler
+from ctlog.sim_scheduler import SimScheduler
 from ctlog.storage import FileStorage
 
 
@@ -30,6 +30,21 @@ def lone_node(folder, node_id, domains):
 def test_every_claim_holds(chaos):
     failed = [found for holds, found in check_run(chaos) if not holds]
     assert failed == []
+
+
+class PlanOnly:
+    """A finished run, as far as faults_happened looks at it."""
+
+    def __init__(self, plan: list[dict]) -> None:
+        self.plan = plan
+
+
+def test_faults_happened_without_a_rejected_submit():
+    # whether a submit lands on a crashed node is luck, so it isn't required
+    plan = [{"kind": kind} for kind in ["crash", "restart", "partition", "heal"]]
+    plan.append({"kind": "submit", "accepted": True})
+    holds, _ = faults_happened(PlanOnly(plan))
+    assert holds
 
 
 def test_same_seed_gives_the_same_run(chaos, tmp_path):

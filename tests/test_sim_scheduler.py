@@ -1,5 +1,5 @@
 import pytest
-from ctlog.sim.scheduler import SimScheduler
+from ctlog.sim_scheduler import SimScheduler
 
 
 def record(scheduler, history, name):
