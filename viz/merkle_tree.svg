@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" font-family="Helvetica, Arial, sans-serif">
+  <rect x="0" y="0" width="760" height="420" rx="10" fill="#ffffff"/>
+
+  <!-- edges -->
+  <g stroke="#9aa3ad" stroke-width="1.6">
+    <line x1="380" y1="72" x2="210" y2="142"/>
+    <line x1="380" y1="72" x2="550" y2="142"/>
+    <line x1="210" y1="178" x2="125" y2="242"/>
+    <line x1="210" y1="178" x2="295" y2="242"/>
+    <line x1="550" y1="178" x2="465" y2="242"/>
+    <line x1="550" y1="178" x2="635" y2="242"/>
+    <line x1="125" y1="278" x2="125" y2="320"/>
+    <line x1="295" y1="278" x2="295" y2="320"/>
+    <line x1="465" y1="278" x2="465" y2="320"/>
+    <line x1="635" y1="278" x2="635" y2="320"/>
+  </g>
+
+  <!-- root -->
+  <rect x="270" y="36" width="220" height="36" rx="6" fill="#e8f1ff" stroke="#2f6fd6" stroke-width="2.4"/>
+  <text x="380" y="59" text-anchor="middle" font-size="15" fill="#1b2733">root = H(01 | h01 | h23)</text>
+
+  <!-- inner nodes -->
+  <rect x="120" y="142" width="180" height="36" rx="6" fill="#fff1dc" stroke="#e08a00" stroke-width="2.4"/>
+  <text x="210" y="165" text-anchor="middle" font-size="15" fill="#1b2733">h01 = H(01 | h0 | h1)</text>
+  <rect x="460" y="142" width="180" height="36" rx="6" fill="#e8f1ff" stroke="#2f6fd6" stroke-width="2.4"/>
+  <text x="550" y="165" text-anchor="middle" font-size="15" fill="#1b2733">h23 = H(01 | h2 | h3)</text>
+
+  <!-- leaves -->
+  <rect x="55" y="242" width="140" height="36" rx="6" fill="#f4f6f8" stroke="#9aa3ad" stroke-width="1.6"/>
+  <text x="125" y="265" text-anchor="middle" font-size="15" fill="#1b2733">h0 = H(00 | e0)</text>
+  <rect x="225" y="242" width="140" height="36" rx="6" fill="#f4f6f8" stroke="#9aa3ad" stroke-width="1.6"/>
+  <text x="295" y="265" text-anchor="middle" font-size="15" fill="#1b2733">h1 = H(00 | e1)</text>
+  <rect x="395" y="242" width="140" height="36" rx="6" fill="#e8f1ff" stroke="#2f6fd6" stroke-width="2.4"/>
+  <text x="465" y="265" text-anchor="middle" font-size="15" fill="#1b2733">h2 = H(00 | e2)</text>
+  <rect x="565" y="242" width="140" height="36" rx="6" fill="#fff1dc" stroke="#e08a00" stroke-width="2.4"/>
+  <text x="635" y="265" text-anchor="middle" font-size="15" fill="#1b2733">h3 = H(00 | e3)</text>
+
+  <!-- entries -->
+  <g font-size="13" fill="#3b4652" text-anchor="middle">
+    <text x="125" y="338">e0: google.com</text>
+    <text x="295" y="338">e1: minerva.edu</text>
+    <text x="465" y="338" font-weight="bold" fill="#2f6fd6">e2: bank.com</text>
+    <text x="635" y="338">e3: github.com</text>
+  </g>
+
+  <!-- legend -->
+  <g font-size="13" fill="#3b4652">
+    <rect x="40" y="370" width="16" height="16" rx="3" fill="#fff1dc" stroke="#e08a00" stroke-width="2"/>
+    <text x="64" y="383">the proof that e2 is in the log: [h3, h01]</text>
+    <rect x="390" y="370" width="16" height="16" rx="3" fill="#e8f1ff" stroke="#2f6fd6" stroke-width="2"/>
+    <text x="414" y="383">what the client computes: h2, h23, then the root</text>
+  </g>
+</svg>

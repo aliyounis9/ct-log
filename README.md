@@ -19,16 +19,33 @@ chart shows each node's log growing over time.*
 6. [The visualization](#6-the-visualization)
 7. [How it works](#7-how-it-works)
 8. [Code layout](#8-code-layout)
+9. [References](#references)
 
 ## 1. What this project is
 
-When a certificate authority issues a certificate for a domain, the certificate goes into a public,
-append-only log. If a CA issues a certificate for `google.com` that Google never asked for, Google can spot
-it. That's what went wrong with DigiNotar in 2011, when a rogue `google.com` certificate was used to spy on
-users in Iran. A CT log doesn't stop bad certificates; it makes them impossible to hide.
+### An example: DigiNotar, 2011
 
-For that, the log has to stay available, so it runs on several machines, and it has to be the same for
-everyone. My log:
+Browsers trust a website's certificate if any trusted certificate authority (CA) signed it. In 2011,
+attackers broke into DigiNotar, a Dutch CA, and issued certificates for domains like `google.com`. Browsers
+accepted them, and they were used to intercept the traffic of Google users in Iran
+([Google's report][google-blog], [Fox-IT's investigation][fox-it], [IEEE Spectrum][ieee]). The certificates looked valid, so nothing in the
+system made them visible; the attack came to light only after people reported it.
+
+### What Certificate Transparency changes
+
+Certificate Transparency ([RFC 6962][rfc6962], [RFC 9162][rfc9162]) puts every certificate into public,
+append-only logs, and browsers like Chrome and Safari only accept certificates that have been logged. Google can watch the logs
+for `google.com` and spot a certificate it never asked for. CT doesn't stop bad certificates; it makes them
+impossible to hide.
+
+### Why I built this
+
+That only works if the log itself can be trusted. It has to stay up, so it runs on several machines, and
+those copies must never disagree: a log that shows different histories to different people would let a
+certificate hide again. I wanted to build that part, a log that keeps one history across machines while
+messages get lost and machines crash.
+
+### What my log does
 
 - **replicates every entry to every node, in the same order**. Entries are certificate records like
   `{"domain": "google.com", "issuer": "DigiNotar"}`.
@@ -199,6 +216,19 @@ submit --> TOB --> FIFO --> ~~~~~~~~~ network ~~~~~~~~~ --> FIFO --> TOB --> log
   same timestamps, so every node gets the same order. Idle nodes send heartbeats so they don't hold others up.
 - **The log** (`log.py`, `merkle.py`) is append-only and computes the Merkle root and proofs.
 
+**The Merkle tree** ([RFC 6962, section 2.1][rfc6962-merkle]): each entry is hashed into a leaf, and pairs
+of hashes are hashed together up to a single root. The root sums up the whole log, so two nodes with the
+same root have identical logs, and changing any entry changes it. An inclusion proof is the few hashes
+needed to rebuild the root from one entry (about log₂ n of them), and a consistency proof shows that an
+older root is the start of a newer one, so nothing was changed or removed. Leaves and inner nodes are
+hashed with different prefixes (`0x00` and `0x01`), so one can't pass for the other.
+
+![A Merkle tree of 4 entries, with the inclusion proof for entry e2](viz/merkle_tree.svg)
+
+*A log of 4 entries. H is SHA-256 and `|` joins the bytes. To check that `e2` is in the log, a client needs
+only the proof `[h3, h01]`: it hashes `e2` into `h2`, combines it with `h3` into `h23`, then with `h01` into
+the root, and compares that with the root it trusts.*
+
 Because a node waits to hear from every other node, a crashed or cut-off node pauses new entries everywhere
 until it's back. That's deliberate: during a partition the log stops rather than let two sides build
 different histories.
@@ -221,3 +251,19 @@ The protocol code is the same in the simulation and the live cluster; only the c
 | `ctlog/menu.py` | the menu |
 | `viz/replay.html` | the visualization |
 | `tests/` | the tests |
+
+## References
+
+- Google Security Blog, [An update on attempted man-in-the-middle attacks][google-blog] (August 29, 2011)
+- Fox-IT, [Black Tulip: report of the investigation into the DigiNotar certificate authority breach][fox-it]
+  (2012), commissioned by the Dutch government
+- IEEE Spectrum, [DigiNotar certificate authority breach crashes e-government in the Netherlands][ieee] (2011)
+- [RFC 6962: Certificate Transparency][rfc6962] (the version browsers implement)
+- [RFC 9162: Certificate Transparency Version 2.0][rfc9162]
+
+[google-blog]: https://security.googleblog.com/2011/08/update-on-attempted-man-in-middle.html
+[fox-it]: https://zoek.officielebekendmakingen.nl/blg-191225.pdf
+[ieee]: https://spectrum.ieee.org/diginotar-certificate-authority-breach-crashes-egovernment-in-the-netherlands
+[rfc6962]: https://www.rfc-editor.org/rfc/rfc6962
+[rfc6962-merkle]: https://www.rfc-editor.org/rfc/rfc6962#section-2.1
+[rfc9162]: https://www.rfc-editor.org/rfc/rfc9162
