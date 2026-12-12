@@ -1,107 +1,148 @@
-# CT Log
+# CT Log: a replicated Certificate Transparency log
 
-My Distributed Systems project: a Certificate Transparency log, replicated across several nodes.
+A Certificate Transparency log in Python, replicated across several nodes. Every node keeps an identical
+copy of the log, even when messages are lost, duplicated or delayed, the network splits, and nodes crash
+and restart.
 
-## What's a CT log?
+![The visualization replaying a chaos run](viz/screenshot.png)
 
-When a certificate authority (CA) issues a certificate for a domain, the certificate goes into a public,
-append-only log. Anyone can read the log, so if a CA issues a certificate for `google.com` that Google never
-asked for, Google can spot it. That's what happened with DigiNotar in 2011, when a fake `google.com`
-certificate was used to spy on users in Iran. The log doesn't stop bad certificates, it just makes them
-impossible to hide.
+*A chaos run in the visualization: node `a` is cut off from the rest, `b` and `e` have crashed, and the
+chart shows each node's log growing over time.*
 
-## Iteration 1
+## Contents
 
-Goal: run the log on several nodes and keep every node's copy **identical**, even when messages get lost,
-duplicated or delayed, or a node stops.
+1. [What this project is](#1-what-this-project-is)
+2. [Quick start](#2-quick-start)
+3. [Tests](#3-tests)
+4. [The chaos script](#4-the-chaos-script)
+5. [The live cluster](#5-the-live-cluster)
+6. [The visualization](#6-the-visualization)
+7. [How it works](#7-how-it-works)
+8. [Code layout](#8-code-layout)
 
-Entries are simple records for now: `{"domain": "google.com", "issuer": "DigiNotar"}`.
+## 1. What this project is
 
-## Design
+When a certificate authority issues a certificate for a domain, the certificate goes into a public,
+append-only log. If a CA issues a certificate for `google.com` that Google never asked for, Google can spot
+it. That's what went wrong with DigiNotar in 2011, when a rogue `google.com` certificate was used to spy on
+users in Iran. A CT log doesn't stop bad certificates; it makes them impossible to hide.
 
-Each node sends entries down through two layers, and receives them back up through the same two layers:
+For that, the log has to stay available, so it runs on several machines, and it has to be the same for
+everyone. My log:
 
-```
-node a                                                                node b
-submit --> TOB --> FIFO --> ~~~~~~~~~ network ~~~~~~~~~ --> FIFO --> TOB --> log
-```
+- **replicates every entry to every node, in the same order**. Entries are certificate records like
+  `{"domain": "google.com", "issuer": "DigiNotar"}`.
+- **stays correct on a bad network**: lost messages are resent, duplicates are ignored, and a split
+  network never leads to two different histories.
+- **survives crashes**: a node saves every message to disk before using it, so after a restart it reloads
+  its log and catches up.
+- **keeps each log as a Merkle tree (RFC 6962)**, so logs can be compared by their root hash, and a client
+  can check with a proof that an entry is in the log, or that nothing in an older log was changed.
 
-| Class | What it does |
-|---|---|
-| `Log` | stores entries. Append only |
-| `FIFOBroadcast` (layer 1) | numbers each node's messages, ignores duplicates, holds messages that arrive early until the gap is filled, forwards new messages to everyone, and asks for missing ones |
-| `TotalOrderBroadcast` (layer 2) | gives each entry a Lamport timestamp and only adds it to the log once every other node has moved past that timestamp. Same timestamps and same rule on every node --> same order everywhere |
-| `Node` | connects the two layers, the log and the timers |
+It comes with a **chaos script** that throws random crashes, restarts and partitions at a cluster, a
+**live cluster** of real processes talking over UDP, and a **visualization** that plays back both.
 
-Nodes send three kinds of messages:
+## 2. Quick start
 
-| Message | Layer | Meaning |
-|---|---|---|
-| data | 2 (numbered by 1) | an entry |
-| heartbeat | 2 (numbered by 1) | "my clock is at N, nothing older is coming from me". Stops a quiet node from blocking the others |
-| status | 1 only | "I have everything up to N from each node". Whoever has more resends it |
-
-### Sim vs live
-
-The node and both layers are the same code in both. Only the network and the clock change.
-
-| | `ctlog/sim` | `ctlog/live` |
-|---|---|---|
-| nodes | all in one process | one process per node |
-| time | simulated, jumps to the next event | real time (asyncio event loop) |
-| network | in memory, random faults from a seed | UDP on localhost, same faults added before sending |
-| used for | tests | running the cluster & inspecting it |
-
-UDP fits because, like the simulated network, it promises nothing: on a real network messages can get lost,
-duplicated or reordered, and my layers handle that. On localhost that's not supposed to happen, so the live
-version adds the faults from `cluster_config.json` before sending.
-
-The simulated network and scheduler are inspired by the course's
-[dslabs](https://github.com/cscheffler/dslabs) simulator.
-
-## Setup
-
-Tested with Python 3.14.
+Python 3.12 or newer. Run everything from the repo root.
 
 ```
-python -m venv .venv
+git clone https://github.com/aliyounis9/ct-log.git
+cd ct-log
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest -q        # about 75 s
+python -m ctlog
 ```
 
-## Running the cluster
-
-`cluster_config.json` lists the nodes (name --> UDP port) and the network faults:
-
-```json
-{
-  "nodes": {"a": 9001, "b": 9002, "c": 9003, "d": 9004, "e": 9005},
-  "network": {"drop_probability": 0.3, "duplicate_probability": 0.2, "latency_ms": [30, 200]}
-}
-```
-
-Start every node (each one is its own process) and open the prompt:
+`python -m ctlog` opens a menu:
 
 ```
-python -m ctlog start
+CT log: a Certificate Transparency log replicated across several nodes
+  1  run all the tests (pytest, about 3 minutes)
+  2  run the chaos script: a simulated run with random crashes, restarts and
+     partitions on a lossy network, then checks on the result (about 10 s)
+  3  start a live cluster: one process per node over UDP, and a prompt to submit
+     entries, inspect the logs, crash and restart nodes, split the network
+  4  open the visualization: plays back a saved run in the browser
+  q  quit
+choose:
 ```
+
+Every question after that has a default in `[brackets]`; Enter takes it. Ctrl-C goes back to the menu.
+
+A good first tour: **2** (Enter at every question, then `y` to open it in the browser), then **3** (Enter
+at every question, then try the commands it prints).
+
+## 3. Tests
+
+```
+python -m pytest -q
+```
+
+Or menu item 1. It takes about 3 minutes. There is one test file per module, plus two that run whole
+clusters on the simulated network:
+
+- `test_replication.py`: logs end up identical on perfect, duplicating, mixed and 90%-loss networks; a
+  restarted node catches up; a partition causes no conflict and heals.
+- `test_chaos.py`: a full chaos run passes every check, and the same seed gives the same run.
+
+`test_merkle.py` checks the root against a reference implementation and that tampered proofs are rejected.
+
+## 4. The chaos script
+
+A simulated run (one process, simulated clock) that randomly drops, duplicates and delays messages, splits
+the network, and crashes and restarts nodes, then checks the result. The same seed always gives the same run.
+
+It asks for a seed, the number of nodes (2 to 13), how many nodes can be down at once, and the network
+conditions. A run has two phases:
+
+- **unstable, 40 s**: entries are submitted to random nodes while nodes crash and restart and the network
+  splits and heals.
+- **stable, 20 s**: no more crashes or partitions (messages are still lost), so the nodes can catch up.
+
+Every 0.5 s it checks with Merkle consistency proofs that no two logs conflict and no node lost an entry.
+At the end:
+
+```
+checks:
+  ok    faults happened: 12 crashes, 11 restarts, 6 partitions, 14 submits rejected (sent to a crashed node)
+  ok    no conflicts and nothing lost at any of the 121 snapshots
+  ok    11 of 11 restarted nodes came back with every entry they had when they crashed (11 had some, the others had none yet)
+  ok    all 5 nodes are running with the same 26 entries (root 97f02d72)
+  ok    all 26 accepted entries are in the log exactly once, in the order each node got them
+  ok    all 26 accepted entries have an inclusion proof that checks out against another node's root
+all 6 checks hold
+```
+
+The run is saved to `recordings/` for the visualization. Without the menu:
+
+```
+python -m ctlog.chaos_script --seed 7 --nodes 10 --max-crashed 4 --drop 0.3 --duplicate 0.3 --latency 1 200
+```
+
+## 5. The live cluster
+
+Menu item 3 (or `python -m ctlog start`) starts one process per node and a network process, all on
+localhost over UDP (ports 9000-9013 and 10000-10013 must be free). Nodes never talk directly: every message
+goes through the network process, which drops, duplicates and delays it. The default network is harsh on
+purpose (90% dropped, 80% duplicated), so a new entry can take a few seconds to reach every log.
+
+It prints every command with an example, then opens the `ctlog>` prompt (`help COMMAND` explains one):
 
 | Command | What it does |
 |---|---|
-| `submit NODE DOMAIN ISSUER [...]` | sends an entry to a node. Several at once: `submit a google.com DigiNotar b minerva.edu LetsEncrypt` |
-| `inspect` | every node's log side by side |
-| `status [NODE]` | what each node's layers hold right now |
-| `pause NODE` / `resume NODE` | freezes / unfreezes a node's process |
-| `crash NODE` | kills a node's process |
+| `submit a google.com DigiNotar` | sends an entry to node `a` |
+| `inspect` | every node's log side by side, with each node's Merkle root |
+| `status a` | what `a` holds right now, and which nodes its entries are waiting for |
+| `prove a 0` | checks that entry 0 is in `a`'s log, against another node's root |
+| `consistent a b` | checks that the shorter of the two logs is the start of the longer one |
+| `partition a b` | splits the network into {a b} and the rest |
+| `heal` | joins the network again |
+| `conditions 0.2 0.1 10 200` | drop 20%, duplicate 10%, delay 10-200 ms |
+| `network` | partitions, conditions and message counts |
+| `crash b` / `restart b` | kills `b`, then starts it again from its file on disk |
 | `quit` | stops everything |
-
-To watch entries being delivered live: `tail -f logs/*.log` in another terminal.
-You can also pause or kill nodes yourself: `pkill -STOP -f "run-node d"`, `pkill -CONT -f "run-node d"`, `kill -9 <pid>`.
-
-### Example
-
-Three entries submitted to three nodes at the same time. All nodes agree on one order (not the order I typed):
 
 ```
 ctlog> submit a google.com DigiNotar b minerva.edu LetsEncrypt c bank.com Sectigo
@@ -109,70 +150,74 @@ a: ok
 b: ok
 c: ok
 ctlog> inspect
-  #  a                         b                         c                         d                         e
-  0  minerva.edu (LetsEncrypt  minerva.edu (LetsEncrypt  minerva.edu (LetsEncrypt  minerva.edu (LetsEncrypt  minerva.edu (LetsEncrypt
-  1  bank.com (Sectigo)        bank.com (Sectigo)        bank.com (Sectigo)        bank.com (Sectigo)        bank.com (Sectigo)
-  2  google.com (DigiNotar)    google.com (DigiNotar)    google.com (DigiNotar)    google.com (DigiNotar)    google.com (DigiNotar)
+  #  a                           b                           c                           d                           e
+  0  minerva.edu (LetsEncrypt)   minerva.edu (LetsEncrypt)   minerva.edu (LetsEncrypt)   minerva.edu (LetsEncrypt)   minerva.edu (LetsEncrypt)
+  1  bank.com (Sectigo)          bank.com (Sectigo)          bank.com (Sectigo)          bank.com (Sectigo)          bank.com (Sectigo)
+  2  google.com (DigiNotar)      google.com (DigiNotar)      google.com (DigiNotar)      google.com (DigiNotar)      google.com (DigiNotar)
 identical, 3 entries
+roots: a 206d8bce   b 206d8bce   c 206d8bce   d 206d8bce   e 206d8bce
 ```
 
-`status` shows what's going on inside a node: messages waiting behind a gap (`parked`), duplicates thrown
-away, resends, and entries that are waiting, plus who they're waiting for:
+Things to try:
 
-```
-ctlog> status a
-a: running, 0 entries, clock 62
-  fifo
-    have: {'a': 29, 'b': 2, 'c': 0, 'd': 0, 'e': 2}
-    parked from b: [4, 5, 8, 10, 12] +3 more, missing 3
-    duplicates ignored: 35, resent: 336
-    statuses received: 15
-  tob
-    latest: {'b': 3, 'c': 0, 'd': 0, 'e': 3}
-    heartbeats received: 4
-    pending: 1
-      (59, a) google.com --> waiting for b, c, d, e
-```
-
-### Failures
-
-| What I do | What happens |
+| Do this | What happens |
 |---|---|
-| drop / duplicate / delay messages (config) | missing messages get resent, duplicates are ignored, logs end up identical |
-| `pause d`, then submit | entries wait for `d` (`status` shows "waiting for d") |
-| `resume d` | `d` catches up on what it missed and the waiting entries get delivered. Logs identical again |
-| `crash d` | entries wait for `d` forever (see limitations) |
+| `crash d`, then `submit a example.com Sectigo` | the entry waits for `d` (`status a` shows "waiting for ... d") |
+| `restart d` | `d` reloads its log, catches up, and the entry is added everywhere |
+| `partition a b`, then submit to `a` and to `c` | neither side adds anything, so there's no conflict |
+| `heal` | both entries are added everywhere, in the same order |
 
-## Tests
+If you choose to record the session, it's saved to `recordings/` when you quit.
 
-`python -m pytest -q`. One test file per class, using fakes, plus `tests/test_replication.py`, which runs
-whole clusters on the simulated network (4 network settings x 3 seeds each) and checks that:
+## 6. The visualization
 
-- an entry reaches every node
-- all logs end up identical, with each node's entries in the order it sent them
-- same thing when entries are sent to random nodes over time, fast (1 ms apart) or spaced out
-- lost messages are never repaired without the timers
-- one crashed node stops delivery everywhere
-- 10 nodes with lost and duplicated messages still end up identical
+`viz/replay.html` plays back a recording in the browser, offline. After a run, the menu offers to open it
+directly; menu item 4 opens the empty page, where **LOAD RECORDING** picks a file from `recordings/`.
 
-## Limitations
+- **Cluster**: each node with its state, size and root (same color = same root), partitions as separate
+  boxes, and the messages between nodes. Click a node to see inside it.
+- **Event log**: every submit, crash, restart, partition and heal.
+- **Chart**: each node's log size over time.
+- **Invariants** and **final checks**: the checks at the current moment and at the end of the run.
 
-- **One crashed node blocks everyone.** Every node waits to hear from all the others before adding an entry,
-  and nobody can tell a crashed node from a slow one. I plan to fix this in iteration 3 through introducing a leader.
-- **The order isn't submission order** for entries submitted at the same time on different nodes. However, all nodes
-  agree on one order.
-- **Lots of messages.** Every node relays every heartbeat, and a status triggers resending everything after the gap. 
+Space plays and pauses; ← and → step; clicking the chart jumps.
 
-## Next
+## 7. How it works
 
-- Iteration 2 (Nov 1 - Nov 14): Merkle tree with RFC 6962 hashing, inclusion and consistency proofs.
-  All nodes compute the same root; the CLI shows each node's tree size and root side by side.
-- Iteration 3 (Nov 15 - Nov 28): save the log to disk and catch up after a restart. Replace Lamport
-  ordering with a fixed leader that commits once a majority has an entry, so follower crashes no longer
-  stall the log.
-- Iteration 4 (Dec 1 - Dec 10): a monitor that flags certificates a domain owner didn't request
-  (replaying DigiNotar), signed tree heads, and a malicious leader that shows different clients
-  different histories. It gets caught when the monitor compares signed tree heads from two clients:
-  two different roots for the same tree size, or a consistency proof that fails. 
-- Stretch goals: leader election, so the leader can crash too; independent witnesses that gossip
-  signed tree heads.
+Each node passes entries through two layers:
+
+```
+node a                                                                node b
+submit --> TOB --> FIFO --> ~~~~~~~~~ network ~~~~~~~~~ --> FIFO --> TOB --> log
+```
+
+- **FIFO broadcast** (`fifo_broadcast.py`) numbers each node's messages, ignores duplicates, holds messages
+  that arrive early until the gap is filled, and resends what other nodes are missing. Every new message is
+  saved to disk before it's used, so a restarted node reloads its log and never reuses a number.
+- **Total order broadcast** (`total_order_broadcast.py`) gives each entry a Lamport timestamp and adds it to
+  the log only once every other node has moved past that timestamp. Every node applies the same rule to the
+  same timestamps, so every node gets the same order. Idle nodes send heartbeats so they don't hold others up.
+- **The log** (`log.py`, `merkle.py`) is append-only and computes the Merkle root and proofs.
+
+Because a node waits to hear from every other node, a crashed or cut-off node pauses new entries everywhere
+until it's back. That's deliberate: during a partition the log stops rather than let two sides build
+different histories.
+
+The protocol code is the same in the simulation and the live cluster; only the clock and the network change:
+
+| | simulation (tests, chaos script) | live cluster |
+|---|---|---|
+| nodes | one process | one process per node |
+| clock | simulated (`sim_scheduler.py`) | real (`live/asyncio_scheduler.py`) |
+| network | `network.py`, in memory | the same `Network`, in its own process, over UDP |
+
+## 8. Code layout
+
+| Where | What |
+|---|---|
+| `ctlog/` | the protocol: `log.py`, `merkle.py`, `storage.py`, `fifo_broadcast.py`, `total_order_broadcast.py`, `node.py`, `network.py`, `faults.py`, `sim_scheduler.py` |
+| `ctlog/chaos_script/` | the chaos script |
+| `ctlog/live/` | the live cluster |
+| `ctlog/menu.py` | the menu |
+| `viz/replay.html` | the visualization |
+| `tests/` | the tests |
